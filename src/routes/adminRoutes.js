@@ -23,6 +23,8 @@ router.get('/insights/users/:id/workbooks/:instanceId', adminAuth, adminInsights
 router.get('/insights/users/:id/edna-report', adminAuth, adminInsights.ednaReport);
 router.post('/insights/users/:id/reset-old', adminAuth, adminInsights.resetOld);
 router.post('/insights/users/bulk-delete', adminAuth, adminInsights.bulkDelete);
+router.post('/insights/users/schedule-delete', adminAuth, adminInsights.scheduleDelete);
+router.post('/insights/users/cancel-delete', adminAuth, adminInsights.cancelDelete);
 router.get('/audit', adminAuth, adminManage.superOnly, adminInsights.audit);
 
 // ============================================
@@ -60,6 +62,8 @@ router.post('/workbooks/upload', adminAuth, adminController.uploadWorkbook);
 // The current workbooks: the 27 JSON files, replaced by name (30 Nov 2026)
 router.post('/workbooks/current', adminAuth, express.json({ limit: '5mb' }), require('../controllers/adminWorkbookUploadController').uploadCurrent);
 router.post('/workbooks/bulk-delete', adminAuth, require('../controllers/adminWorkbookUploadController').bulkDelete);
+router.post('/workbooks/schedule-delete', adminAuth, require('../controllers/adminWorkbookUploadController').scheduleDelete);
+router.post('/workbooks/cancel-delete', adminAuth, require('../controllers/adminWorkbookUploadController').cancelDelete);
 router.get('/workbooks/:id/file', adminAuth, require('../controllers/adminWorkbookUploadController').file);
 router.get('/workbooks/:id/members', adminAuth, adminInsights.workbookMembers);
 router.put('/workbooks/:id', adminAuth, adminController.updateWorkbook);

@@ -183,4 +183,19 @@ router.post('/migrate-0010', async (req, res) => {
   }
 });
 
+/** POST /migrate-0011 — scheduled deletions (members and workbooks). Same key gate. */
+router.post('/migrate-0011', async (req, res) => {
+  const given = req.query.key || req.headers['x-webhook-key'] || '';
+  const expected = process.env.GHL_WEBHOOK_SECRET || '';
+  if (!expected || given !== expected) return res.status(401).json({ error: 'unauthorised' });
+  try {
+    await query(fs.readFileSync(path.join(__dirname, '../migrations/0011_scheduled_deletion.sql'), 'utf8'));
+    const c = await query("SELECT count(*)::int AS n FROM information_schema.columns WHERE (table_name = 'users' AND column_name IN ('delete_by','delete_scheduled_by')) OR (table_name = 'workbooks' AND column_name IN ('delete_after','delete_scheduled_by'))");
+    res.json({ applied: true, columns: c.rows[0].n });
+  } catch (e) {
+    console.error('[DI] migration 0011 failed:', e.message);
+    res.status(500).json({ applied: false, message: e.message });
+  }
+});
+
 module.exports = router;

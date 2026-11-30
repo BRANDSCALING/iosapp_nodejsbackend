@@ -96,3 +96,40 @@ exports.file = async (req, res) => {
     bad(res, 500, 'Could not load the workbook.');
   }
 };
+
+/** POST /api/admin/workbooks/schedule-delete {ids, days} and /cancel-delete {ids} (0011) */
+exports.scheduleDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'workbooks_manage')) return bad(res, 403, 'You do not have permission to delete workbooks. Ask a super admin.');
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    const days = Math.round(Number(req.body && req.body.days));
+    if (!ids.length) return bad(res, 400, 'Choose at least one workbook.');
+    if (!(days >= 1 && days <= 90)) return bad(res, 400, 'Choose between 1 and 90 days.');
+    let n = 0; let on = null;
+    for (const id of ids) {
+      const w = (await query(`UPDATE workbooks SET delete_after = now() + ($2 || ' days')::interval, delete_scheduled_by = $3
+        WHERE id::text = $1 RETURNING name, title, delete_after`, [id, String(days), req.admin.id])).rows[0];
+      if (!w) continue;
+      n += 1; on = w.delete_after;
+      await audit(req.admin, 'workbook_delete_scheduled', { type: 'workbook', id: w.name, label: w.title || w.name }, { days, on: w.delete_after });
+    }
+    res.json({ success: true, scheduled: n, delete_after: on });
+  } catch (e) {
+    console.error('[Admin] schedule workbook delete failed:', e.message);
+    bad(res, 500, 'Could not schedule the deletion.');
+  }
+};
+exports.cancelDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'workbooks_manage')) return bad(res, 403, 'You do not have permission to change workbooks. Ask a super admin.');
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    let n = 0;
+    for (const id of ids) {
+      const w = (await query('UPDATE workbooks SET delete_after = NULL, delete_scheduled_by = NULL WHERE id::text = $1 AND delete_after IS NOT NULL RETURNING name, title', [id])).rows[0];
+      if (w) { n += 1; await audit(req.admin, 'workbook_delete_cancelled', { type: 'workbook', id: w.name, label: w.title || w.name }); }
+    }
+    res.json({ success: true, cancelled: n });
+  } catch (e) {
+    bad(res, 500, 'Could not cancel the deletion.');
+  }
+};

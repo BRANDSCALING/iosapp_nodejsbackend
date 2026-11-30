@@ -360,6 +360,7 @@ exports.getWorkbooks = async (req, res) => {
         w.file_type,
         w.created_at,
         w.workbook, w.part, w.subtype, -- the current workbooks (BS-DI-009); NULL on older ones
+        w.delete_after, -- set when an admin scheduled its deletion (0011)
         (SELECT COUNT(*) FROM workbook_instances wi WHERE wi.workbook_id = w.id) as instances_count,
         (SELECT COUNT(*) FROM workbook_instances wi 
          WHERE wi.workbook_id = w.id 

@@ -20,6 +20,7 @@ async function request(userId) {
     UPDATE users SET delete_requested_at = now(), delete_after = now() + interval '${WAIT_DAYS} days'
     WHERE UPPER(id::text) = UPPER($1) RETURNING delete_after
   `, [userId]);
+  await query("UPDATE users SET delete_by = 'member' WHERE UPPER(id::text) = UPPER($1)", [userId]).catch(() => {}); /* 0011 */
   if (!r.rows.length) return null;
   const after = r.rows[0].delete_after;
   await queueGhl({
@@ -35,14 +36,17 @@ async function cancel(userId) {
     UPDATE users SET delete_requested_at = NULL, delete_after = NULL
     WHERE UPPER(id::text) = UPPER($1) AND delete_after IS NOT NULL RETURNING id
   `, [userId]);
+  await query('UPDATE users SET delete_by = NULL, delete_scheduled_by = NULL WHERE UPPER(id::text) = UPPER($1)', [userId]).catch(() => {}); /* 0011 */
   return r.rows.length > 0;
 }
 
 /** Cancels a pending deletion when the token was issued after the request (a new sign-in). */
 async function cancelOnSignIn(userId, tokenPayload) {
   const row = (await query(
-    'SELECT delete_requested_at, delete_after FROM users WHERE UPPER(id::text) = UPPER($1)', [userId])).rows[0];
+    'SELECT * FROM users WHERE UPPER(id::text) = UPPER($1)', [userId])).rows[0];
   if (!row || !row.delete_after) return { pending: null, cancelled: false };
+  /* a deletion an admin scheduled is not undone by the member signing in (30 Nov 2026) */
+  if (row.delete_by === 'admin') return { pending: row.delete_after, cancelled: false };
   const signedInAt = tokenPayload && (tokenPayload.auth_time || tokenPayload.iat);
   if (signedInAt && signedInAt * 1000 > new Date(row.delete_requested_at).getTime() + 5000) {
     await cancel(userId);
@@ -129,7 +133,20 @@ async function runDue() {
     due = (await query('SELECT id FROM users WHERE delete_after IS NOT NULL AND delete_after <= now() LIMIT 20')).rows;
   } catch (e) { return 0; } /* 0008 not applied yet */
   let n = 0;
-  for (const r of due) { if (await deleteNow(r.id)) n += 1; }
+  for (const r of due) {
+    if (await deleteNow(r.id)) {
+      n += 1;
+      try { await require('../adminAudit').audit(null, 'member_deleted', { type: 'member', id: r.id }, { scheduled: true }); } catch (e) { /* never blocks */ }
+    }
+  }
+  /* workbooks an admin scheduled for deletion (0011) */
+  try {
+    const wbs = (await query('SELECT id, name, title FROM workbooks WHERE delete_after IS NOT NULL AND delete_after <= now()')).rows;
+    for (const w of wbs) {
+      await query('DELETE FROM workbooks WHERE id = $1', [w.id]);
+      try { await require('../adminAudit').audit(null, 'workbook_deleted', { type: 'workbook', id: w.name, label: w.title || w.name }, { scheduled: true }); } catch (e) { /* never blocks */ }
+    }
+  } catch (e) { /* 0011 not applied yet */ }
   return n;
 }
 

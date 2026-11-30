@@ -179,7 +179,7 @@ async function memberRows() {
     const latest = await by(`SELECT DISTINCT ON (UPPER(user_id::text)) UPPER(user_id::text) AS uid, layer1_core_type, layer7_result,
       full_result_purchased, completed_at, created_at FROM user_quiz_results WHERE layer7_result::text LIKE '%ednaV2%' ORDER BY UPPER(user_id::text), completed_at DESC NULLS LAST`);
     const prog = await by('SELECT UPPER(user_id::text) AS uid, snapshot, updated_at FROM edna_progress');
-    const extra = await by(`SELECT UPPER(id::text) AS uid, subscription_state, delete_after FROM users`);
+    const extra = await by(`SELECT UPPER(id::text) AS uid, * FROM users`);
     const orders = await by(`SELECT UPPER(COALESCE(payload->>'bs_user_id', '')) AS uid, count(*)::int AS n, min(received_at) AS first_at,
       string_agg(DISTINCT COALESCE(payload->>'product', '?'), ', ') AS products FROM ghl_inbound_event WHERE event = 'order.completed' GROUP BY 1`);
     const ordersByEmail = {}; (await rows(`SELECT LOWER(payload->>'email') AS em, count(*)::int AS n, min(received_at) AS first_at,
@@ -219,6 +219,7 @@ async function memberRows() {
         workbooks: wb[k] ? { started: wb[k].n, completed: wb[k].done } : { started: 0, completed: 0 },
         subscription_state: extra[k] ? extra[k].subscription_state : null,
         delete_after: extra[k] ? extra[k].delete_after : null,
+        delete_by: extra[k] ? extra[k].delete_by || null : null,
         last_active_at: last.length ? new Date(Math.max.apply(null, last)).toISOString() : null,
         old_data: oldRes[k] || oldWb[k] ? { edna_taken_at: oldRes[k] ? oldRes[k].last_at : null, workbooks: oldWb[k] ? oldWb[k].n : 0 } : null,
       };
@@ -297,7 +298,7 @@ exports.user = async (req, res) => {
         tier: u.tier || 'free', site: u.site || 'uk', phone: u.phone || null, country: u.country || null,
         time_zone: u.time_zone || null, business_name: u.business_name || null, created_at: u.created_at, updated_at: u.updated_at,
         subscription: u.subscription_state ? { state: u.subscription_state, since: u.subscription_state_at, ends_at: u.subscription_ends_at, next_retry: u.subscription_next_retry } : null,
-        delete_after: u.delete_after || null, screen: u.screen_settings || null,
+        delete_after: u.delete_after || null, delete_by: u.delete_by || null, screen: u.screen_settings || null,
       },
       edna: {
         ...ednaStatus(latest, progress),
@@ -508,5 +509,45 @@ exports.ednaReport = async (req, res) => {
   } catch (e) {
     console.error('[Admin] edna report failed:', e.message);
     res.status(500).json({ success: false, message: 'Could not load the report.' });
+  }
+};
+
+/** POST /api/admin/insights/users/schedule-delete {ids, days} — the full deletion after N days, cancellable until then */
+exports.scheduleDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'members_delete')) return res.status(403).json({ success: false, message: 'You do not have permission to delete members. Ask a super admin.' });
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    const days = Math.round(Number(req.body && req.body.days));
+    if (!ids.length) return res.status(400).json({ success: false, message: 'Choose at least one member.' });
+    if (!(days >= 1 && days <= 90)) return res.status(400).json({ success: false, message: 'Choose between 1 and 90 days.' });
+    let n = 0; let on = null;
+    for (const id of ids) {
+      const r = await one(`UPDATE users SET delete_requested_at = now(), delete_after = now() + ($2 || ' days')::interval,
+          delete_by = 'admin', delete_scheduled_by = $3 WHERE UPPER(id::text) = UPPER($1) RETURNING email, delete_after`, [id, String(days), req.admin.id]);
+      if (!r) continue;
+      n += 1; on = r.delete_after;
+      await audit(req.admin, 'member_delete_scheduled', { type: 'member', id, label: r.email }, { days, on: r.delete_after });
+    }
+    res.json({ success: true, scheduled: n, delete_after: on });
+  } catch (e) {
+    console.error('[Admin] schedule delete failed:', e.message);
+    res.status(500).json({ success: false, message: 'Could not schedule the deletion.' });
+  }
+};
+
+/** POST /api/admin/insights/users/cancel-delete {ids} — undo a pending deletion (admin- or member-requested) */
+exports.cancelDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'members_delete')) return res.status(403).json({ success: false, message: 'You do not have permission to change deletions. Ask a super admin.' });
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    let n = 0;
+    for (const id of ids) {
+      const r = await one(`UPDATE users SET delete_requested_at = NULL, delete_after = NULL, delete_by = NULL, delete_scheduled_by = NULL
+        WHERE UPPER(id::text) = UPPER($1) AND delete_after IS NOT NULL RETURNING email`, [id]);
+      if (r) { n += 1; await audit(req.admin, 'member_delete_cancelled', { type: 'member', id, label: r.email }); }
+    }
+    res.json({ success: true, cancelled: n });
+  } catch (e) {
+    res.status(500).json({ success: false, message: 'Could not cancel the deletion.' });
   }
 };
