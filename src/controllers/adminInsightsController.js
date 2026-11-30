@@ -458,3 +458,29 @@ exports.workbookView = async (req, res) => {
     res.status(500).json({ success: false, message: 'Could not open this workbook.' });
   }
 };
+
+/** GET /api/admin/workbooks/:id/members — who has this workbook open, and how far each is */
+exports.workbookMembers = async (req, res) => {
+  try {
+    const w = await one('SELECT id, name, title, json_structure FROM workbooks WHERE id::text = $1', [req.params.id]);
+    if (!w) return res.status(404).json({ success: false, message: 'That workbook was not found.' });
+    const keys = wbFields(w.json_structure);
+    const inst = await rows(`SELECT wi.id AS instance_id, wi.user_id, wi.created_at AS started_at, wi.last_saved_at,
+        COALESCE((wi.data->>'completed')::boolean, false) AS completed, u.email, u.first_name, u.last_name, u.name
+      FROM workbook_instances wi LEFT JOIN users u ON UPPER(u.id::text) = UPPER(wi.user_id::text)
+      WHERE wi.workbook_id = $1 ORDER BY wi.last_saved_at DESC NULLS LAST`, [w.id]);
+    const out = [];
+    for (const i of inst) {
+      const ans = await rows('SELECT field_key, value FROM workbook_answers WHERE instance_id = $1', [i.instance_id]);
+      const done = new Set(ans.filter((a) => filled(a.value)).map((a) => a.field_key));
+      out.push({ user_id: i.user_id, instance_id: i.instance_id, email: i.email,
+        name: [i.first_name, i.last_name].filter(Boolean).join(' ') || i.name || null,
+        started_at: i.started_at, last_saved_at: i.last_saved_at, completed: i.completed,
+        answered: keys.filter((k) => done.has(k)).length, total: keys.length });
+    }
+    res.json({ success: true, workbook: { name: w.name, title: w.title }, members: out });
+  } catch (e) {
+    console.error('[Admin] workbook members failed:', e.message);
+    res.status(500).json({ success: false, message: 'Could not load the members.' });
+  }
+};

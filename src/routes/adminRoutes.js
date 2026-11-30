@@ -60,6 +60,7 @@ router.post('/workbooks/upload', adminAuth, adminController.uploadWorkbook);
 router.post('/workbooks/current', adminAuth, express.json({ limit: '5mb' }), require('../controllers/adminWorkbookUploadController').uploadCurrent);
 router.post('/workbooks/bulk-delete', adminAuth, require('../controllers/adminWorkbookUploadController').bulkDelete);
 router.get('/workbooks/:id/file', adminAuth, require('../controllers/adminWorkbookUploadController').file);
+router.get('/workbooks/:id/members', adminAuth, adminInsights.workbookMembers);
 router.put('/workbooks/:id', adminAuth, adminController.updateWorkbook);
 router.delete('/workbooks/:id', adminAuth, adminController.deleteWorkbook);
 
