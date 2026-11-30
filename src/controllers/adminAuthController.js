@@ -38,20 +38,24 @@ exports.login = async (req, res) => {
       console.log(`❌ [Admin Auth] Admin not found: ${email}`);
       return res.status(401).json({
         success: false,
-        error: 'Invalid email or password'
+        error: 'Invalid email or password',
+        message: 'Invalid email or password'
       });
     }
     
     const admin = result.rows[0];
     
-    // Verify password
-    const isPasswordValid = await bcrypt.compare(password, admin.password_hash);
+    // Verify password. An admin added from the portal has no password until they use the
+    // emailed set-password link (30 Nov 2026), so a non-bcrypt placeholder never matches.
+    const isPasswordValid = /^\$2[aby]\$/.test(admin.password_hash || '')
+      && await bcrypt.compare(password, admin.password_hash);
     
     if (!isPasswordValid) {
       console.log(`❌ [Admin Auth] Invalid password for: ${email}`);
       return res.status(401).json({
         success: false,
-        error: 'Invalid email or password'
+        error: 'Invalid email or password',
+        message: 'Invalid email or password'
       });
     }
     
@@ -67,6 +71,7 @@ exports.login = async (req, res) => {
     );
     
     console.log(`✅ [Admin Auth] Login successful: ${email}`);
+    query('UPDATE admin_users SET last_login_at = now() WHERE id = $1', [admin.id]).catch(() => {}); /* 0009 */
     
     // Return token and admin info
     res.json({

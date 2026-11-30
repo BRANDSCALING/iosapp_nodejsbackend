@@ -10,6 +10,24 @@ const adminWorkbookController = require('../controllers/adminWorkbookController'
 const lmsController = require('../controllers/lmsController');
 const zoomController = require('../controllers/zoomController');
 const { adminAuth, isAdminOrUcws } = require('../middleware/adminAuth');
+const adminInsights = require('../controllers/adminInsightsController');
+const adminManage = require('../controllers/adminManageController');
+
+// ============================================
+// Members, as the website and iOS app record them today (30 Nov 2026)
+// ============================================
+router.get('/insights/stats', adminAuth, adminInsights.stats);
+router.get('/insights/users', adminAuth, adminInsights.users);
+router.get('/insights/users/:id', adminAuth, adminInsights.user);
+router.post('/insights/users/:id/reset-old', adminAuth, adminInsights.resetOld);
+
+// ============================================
+// Admins: super admins only (30 Nov 2026)
+// ============================================
+router.get('/admins', adminAuth, adminManage.superOnly, adminManage.listAdmins);
+router.post('/admins', adminAuth, adminManage.superOnly, adminManage.addAdmin);
+router.post('/admins/:id/invite', adminAuth, adminManage.superOnly, adminManage.resendInvite);
+router.put('/admins/:id', adminAuth, adminManage.superOnly, adminManage.updateAdmin);
 
 // ============================================
 // Dashboard
@@ -35,6 +53,8 @@ router.put('/users/:id/tier', adminAuth, adminController.updateUserTier);
 
 router.get('/workbooks', adminAuth, adminController.getWorkbooks);
 router.post('/workbooks/upload', adminAuth, adminController.uploadWorkbook);
+// The current workbooks: the 27 JSON files, replaced by name (30 Nov 2026)
+router.post('/workbooks/current', adminAuth, express.json({ limit: '5mb' }), require('../controllers/adminWorkbookUploadController').uploadCurrent);
 router.put('/workbooks/:id', adminAuth, adminController.updateWorkbook);
 router.delete('/workbooks/:id', adminAuth, adminController.deleteWorkbook);
 

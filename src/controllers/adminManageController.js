@@ -1,0 +1,117 @@
+/**
+ * Admin portal · Admins (30 Nov 2026, Munawar). Super admins list, add, re-invite, deactivate
+ * and promote admins; every new admin sets their own password from an emailed link
+ * (services/adminInvite.js). Nobody can deactivate or demote themselves, and the last active
+ * super admin always stays.
+ */
+const { query } = require('../config/database');
+const invites = require('../services/adminInvite');
+
+const ROLES = ['admin', 'super_admin'];
+const bad = (res, code, message) => res.status(code).json({ success: false, error: message, message });
+
+/** middleware: only super admins */
+function superOnly(req, res, next) {
+  if (req.admin && req.admin.role === 'super_admin') return next();
+  return bad(res, 403, 'Only a super admin can manage admins.');
+}
+
+async function listAdmins(req, res) {
+  try {
+    const r = await query(`
+      SELECT a.id, a.email, a.name, a.role, a.is_active, a.created_at, a.password_set_at, a.last_login_at,
+             (a.password_hash LIKE '$2%') AS has_password,
+             (SELECT max(i.expires_at) FROM admin_invite i WHERE i.admin_id = a.id AND i.used_at IS NULL AND i.expires_at > now()) AS invite_expires_at,
+             b.email AS invited_by_email
+      FROM admin_users a LEFT JOIN admin_users b ON b.id = a.invited_by
+      ORDER BY a.is_active DESC, a.role DESC, a.created_at
+    `);
+    res.json({ success: true, admins: r.rows, me: req.admin.id });
+  } catch (e) {
+    console.error('[Admin] list admins failed:', e.message);
+    bad(res, 500, 'Could not load the admins.');
+  }
+}
+
+async function addAdmin(req, res) {
+  try {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    const name = String((req.body && req.body.name) || '').trim().slice(0, 120) || null;
+    const role = ROLES.includes(req.body && req.body.role) ? req.body.role : 'admin';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(res, 400, 'Enter a full email address.');
+    const exists = await query('SELECT id, is_active FROM admin_users WHERE LOWER(email) = $1', [email]);
+    if (exists.rows.length) return bad(res, 409, 'That email is already an admin. Use "Send the link again" on their row.');
+    const a = (await query(
+      "INSERT INTO admin_users (email, password_hash, name, role, is_active, invited_by) VALUES ($1, '!unset', $2, $3, TRUE, $4) RETURNING id, email, name, role",
+      [email, name, role, req.admin.id])).rows[0];
+    const inv = await invites.createInvite(a.id, req.admin.id);
+    const mail = await invites.sendInviteEmail({ email: a.email, name: a.name, link: inv.link, invitedBy: req.admin.name || req.admin.email });
+    console.log(`👤 [Admin] ${req.admin.email} added ${a.email} (${a.role}); email sent: ${mail.sent}`);
+    res.status(201).json({ success: true, admin: a, link: inv.link, email_sent: mail.sent });
+  } catch (e) {
+    console.error('[Admin] add admin failed:', e.message);
+    bad(res, 500, 'Could not add the admin.');
+  }
+}
+
+async function resendInvite(req, res) {
+  try {
+    const a = (await query('SELECT id, email, name, is_active FROM admin_users WHERE id = $1::uuid', [req.params.id])).rows[0];
+    if (!a) return bad(res, 404, 'That admin was not found.');
+    if (!a.is_active) return bad(res, 409, 'Turn this admin back on first.');
+    const inv = await invites.createInvite(a.id, req.admin.id);
+    const mail = await invites.sendInviteEmail({ email: a.email, name: a.name, link: inv.link, invitedBy: req.admin.name || req.admin.email });
+    res.json({ success: true, link: inv.link, email_sent: mail.sent });
+  } catch (e) {
+    console.error('[Admin] resend invite failed:', e.message);
+    bad(res, 500, 'Could not send the link.');
+  }
+}
+
+async function updateAdmin(req, res) {
+  try {
+    const id = req.params.id;
+    if (id === req.admin.id) return bad(res, 409, 'You cannot change your own access.');
+    const a = (await query('SELECT id, role, is_active FROM admin_users WHERE id = $1::uuid', [id])).rows[0];
+    if (!a) return bad(res, 404, 'That admin was not found.');
+    const role = ROLES.includes(req.body && req.body.role) ? req.body.role : a.role;
+    const active = typeof (req.body && req.body.is_active) === 'boolean' ? req.body.is_active : a.is_active;
+    if (a.role === 'super_admin' && a.is_active && (role !== 'super_admin' || !active)) {
+      const n = (await query("SELECT count(*)::int AS n FROM admin_users WHERE role = 'super_admin' AND is_active = TRUE")).rows[0].n;
+      if (n <= 1) return bad(res, 409, 'There must always be one active super admin.');
+    }
+    await query('UPDATE admin_users SET role = $2, is_active = $3, updated_at = now() WHERE id = $1', [id, role, active]);
+    if (!active) await query('UPDATE admin_invite SET used_at = now() WHERE admin_id = $1 AND used_at IS NULL', [id]);
+    console.log(`👤 [Admin] ${req.admin.email} set ${id}: role=${role} active=${active}`);
+    res.json({ success: true });
+  } catch (e) {
+    console.error('[Admin] update admin failed:', e.message);
+    bad(res, 500, 'Could not update the admin.');
+  }
+}
+
+/* ---- public: the set-password page ---- */
+async function inviteInfo(req, res) {
+  try {
+    const inv = await invites.findInvite(req.params.token);
+    if (!inv) return bad(res, 410, 'This link has expired or was already used. Ask a super admin for a new one.');
+    res.json({ success: true, email: inv.email, name: inv.name });
+  } catch (e) {
+    bad(res, 500, 'Something went wrong. Try again.');
+  }
+}
+
+async function setPassword(req, res) {
+  try {
+    const out = await invites.setPassword(req.body && req.body.token, req.body && req.body.password);
+    if (!out.ok && out.code === 'expired') return bad(res, 410, 'This link has expired or was already used. Ask a super admin for a new one.');
+    if (!out.ok) return bad(res, 400, 'Use at least 10 characters, with a capital letter, a lower-case letter and a number.');
+    console.log(`🔑 [Admin] password set for ${out.email}`);
+    res.json({ success: true, email: out.email });
+  } catch (e) {
+    console.error('[Admin] set password failed:', e.message);
+    bad(res, 500, 'Something went wrong. Try again.');
+  }
+}
+
+module.exports = { superOnly, listAdmins, addAdmin, resendInvite, updateAdmin, inviteInfo, setPassword };

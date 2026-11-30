@@ -72,6 +72,7 @@ exports.getAllUsersProgress = async (req, res) => {
           COUNT(DISTINCT CASE WHEN COALESCE((wi.data->>'completed')::boolean, false) = true THEN wi.id END) as completed_workbooks,
           MAX(wi.last_saved_at) as last_activity
         FROM workbook_instances wi
+        JOIN workbooks cw ON cw.id = wi.workbook_id AND cw.workbook IS NOT NULL -- current workbooks only (30 Nov 2026)
         ${completedFilter}
         GROUP BY wi.user_id
       )
@@ -105,7 +106,7 @@ exports.getAllUsersProgress = async (req, res) => {
             (SELECT COUNT(*) FROM workbook_answers wa WHERE wa.instance_id = wi.id) as answers_count
           FROM workbook_instances wi
           LEFT JOIN workbooks w ON wi.workbook_id = w.id
-          WHERE LOWER(wi.user_id::text) = LOWER($1)
+          WHERE LOWER(wi.user_id::text) = LOWER($1) AND w.workbook IS NOT NULL
           ORDER BY wi.last_saved_at DESC NULLS LAST
         `, [user.user_id]);
         
@@ -212,11 +213,13 @@ exports.getUserWorkbooksProgress = async (req, res) => {
         w.name as workbook_name,
         w.type_id as workbook_type,
         w.tier as workbook_tier,
+        w.workbook, w.part, w.subtype,
         (SELECT COUNT(*) FROM workbook_answers wa WHERE wa.instance_id = wi.id) as answers_count
       FROM workbook_instances wi
       LEFT JOIN workbooks w ON wi.workbook_id = w.id
       WHERE LOWER(wi.user_id::text) = LOWER($1)
-      ORDER BY wi.last_saved_at DESC NULLS LAST
+        AND w.workbook IS NOT NULL -- current workbooks only (Munawar, 30 Nov 2026)
+      ORDER BY w.workbook, w.part NULLS LAST, wi.last_saved_at DESC NULLS LAST
     `, [userId]);
     
     // Format workbooks with progress data

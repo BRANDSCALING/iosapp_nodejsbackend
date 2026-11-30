@@ -142,4 +142,30 @@ router.post('/migrate-0008', async (req, res) => {
   }
 });
 
+/** POST /migrate-0009 — the admin portal's invitations; support@ becomes the first super
+ *  admin and is emailed a set-password link (once: only when it has no password yet). */
+router.post('/migrate-0009', async (req, res) => {
+  const given = req.query.key || req.headers['x-webhook-key'] || '';
+  const expected = process.env.GHL_WEBHOOK_SECRET || '';
+  if (!expected || given !== expected) {
+    return res.status(401).json({ error: 'unauthorised' });
+  }
+  try {
+    const sql = fs.readFileSync(path.join(__dirname, '../migrations/0009_admin_portal.sql'), 'utf8');
+    await query(sql);
+    const sup = (await query("SELECT id, email, name, password_hash FROM admin_users WHERE email = 'support@brandscaling.co.uk'")).rows[0];
+    let invite = 'not needed';
+    if (sup && !/^\$2[aby]\$/.test(sup.password_hash || '')) {
+      const invites = require('../services/adminInvite');
+      const inv = await invites.createInvite(sup.id, null);
+      const mail = await invites.sendInviteEmail({ email: sup.email, name: sup.name, link: inv.link, invitedBy: null });
+      invite = mail.sent ? 'emailed' : 'email failed: ' + mail.reason;
+    }
+    res.json({ applied: true, super_admin: sup ? sup.email : null, invite });
+  } catch (e) {
+    console.error('[DI] migration 0009 failed:', e.message);
+    res.status(500).json({ applied: false, message: e.message });
+  }
+});
+
 module.exports = router;

@@ -15,6 +15,11 @@ const { adminAuth } = require('../middleware/adminAuth');
 // Admin login
 router.post('/login', adminAuthController.login);
 
+// The emailed set-password link (30 Nov 2026): who it is for, then the new password
+const adminManage = require('../controllers/adminManageController');
+router.get('/invite/:token', adminManage.inviteInfo);
+router.post('/set-password', adminManage.setPassword);
+
 // ============================================
 // Protected routes (authentication required)
 // ============================================

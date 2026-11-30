@@ -173,6 +173,7 @@ exports.getUserDetails = async (req, res) => {
        FROM workbook_instances wi
        JOIN workbooks w ON wi.workbook_id = w.id
        WHERE LOWER(wi.user_id::text) = LOWER($1)
+         AND w.workbook IS NOT NULL -- current workbooks only (Munawar, 30 Nov 2026)
        ORDER BY wi.last_saved_at DESC NULLS LAST`,
       [id]
     );
@@ -205,53 +206,21 @@ exports.deleteUser = async (req, res) => {
   if (!userId) {
     return res.status(400).json({ success: false, error: 'User id is required' });
   }
-  const client = await getClient();
+  /* 30 Nov 2026 (Munawar): the same full deletion as a member's own "Delete my account"
+     after its 14 days (services/di/accountDeletion.js) — before this, admin delete removed
+     the E-DNA and the user row but left decisions, log, credits, rooms and devices behind */
   try {
-    await client.query('BEGIN');
-    await client.query(
-      `DELETE FROM user_quiz_progress WHERE session_id IN (SELECT id FROM quiz_sessions WHERE LOWER(user_id::text) = LOWER($1))`,
-      [userId]
-    );
-    await client.query(
-      `DELETE FROM user_quiz_results WHERE session_id IN (SELECT id FROM quiz_sessions WHERE LOWER(user_id::text) = LOWER($1))`,
-      [userId]
-    );
-    await client.query(
-      'DELETE FROM quiz_sessions WHERE LOWER(user_id::text) = LOWER($1)',
-      [userId]
-    );
-    try {
-      await client.query(
-        'DELETE FROM edna_profiles WHERE LOWER(user_id::text) = LOWER($1)',
-        [userId]
-      );
-    } catch (err) {
-      if (err.code !== '42P01') throw err;
+    const exists = await query('SELECT 1 FROM users WHERE UPPER(id::text) = UPPER($1)', [userId]);
+    if (!exists.rows.length) {
+      return res.status(404).json({ success: false, error: 'User not found.', message: 'User not found.' });
     }
-    const deleteUserResult = await client.query(
-      'DELETE FROM users WHERE LOWER(id::text) = LOWER($1) RETURNING id',
-      [userId]
-    );
-    if (deleteUserResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        error: 'User not found.',
-      });
-    }
-    await client.query('COMMIT');
-    console.log(`✅ [Admin] User deleted: ${userId}`);
+    const ok = await require('../services/di/accountDeletion').deleteNow(userId);
+    if (!ok) return res.status(500).json({ success: false, error: 'Failed to delete user', message: 'Failed to delete user' });
+    console.log(`✅ [Admin] User deleted (full): ${userId} by ${req.admin ? req.admin.email : 'admin'}`);
     return res.status(200).json({ success: true });
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
     console.error('❌ [Admin] deleteUser error:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to delete user',
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
-    });
-  } finally {
-    client.release();
+    return res.status(500).json({ success: false, error: 'Failed to delete user', message: 'Failed to delete user' });
   }
 };
 
@@ -384,12 +353,14 @@ exports.getWorkbooks = async (req, res) => {
         w.original_filename,
         w.file_type,
         w.created_at,
+        w.workbook, w.part, w.subtype, -- the current workbooks (BS-DI-009); NULL on older ones
         (SELECT COUNT(*) FROM workbook_instances wi WHERE wi.workbook_id = w.id) as instances_count,
         (SELECT COUNT(*) FROM workbook_instances wi 
          WHERE wi.workbook_id = w.id 
          AND (wi.data->>'completed')::boolean = true) as completed_count
       FROM workbooks w
-      ORDER BY w.created_at DESC
+      WHERE w.workbook IS NOT NULL -- current workbooks only; older ones stay in the database (30 Nov 2026)
+      ORDER BY w.workbook, w.part NULLS LAST, w.name
     `);
     
     console.log(`✅ [Admin] Retrieved ${result.rows.length} workbooks`);
@@ -644,6 +615,7 @@ exports.getUserWorkbooks = async (req, res) => {
        FROM workbook_instances wi
        JOIN workbooks w ON wi.workbook_id = w.id
        WHERE LOWER(wi.user_id::text) = LOWER($1)
+         AND w.workbook IS NOT NULL -- current workbooks only (Munawar, 30 Nov 2026)
        ORDER BY wi.last_saved_at DESC NULLS LAST`,
       [id]
     );
