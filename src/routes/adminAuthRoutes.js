@@ -26,6 +26,7 @@ router.post('/set-password', adminManage.setPassword);
 
 // Get current admin info
 router.get('/me', adminAuth, adminAuthController.me);
+router.put('/me', adminAuth, adminAuthController.updateMe);
 
 // Refresh token
 router.post('/refresh', adminAuth, adminAuthController.refreshToken);

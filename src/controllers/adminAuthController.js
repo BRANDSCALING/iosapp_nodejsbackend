@@ -72,6 +72,7 @@ exports.login = async (req, res) => {
     
     console.log(`✅ [Admin Auth] Login successful: ${email}`);
     query('UPDATE admin_users SET last_login_at = now() WHERE id = $1', [admin.id]).catch(() => {}); /* 0009 */
+    require('../services/adminAudit').audit(admin, 'signed_in', { type: 'admin', id: admin.id, label: admin.email });
     
     // Return token and admin info
     res.json({
@@ -108,7 +109,11 @@ exports.me = async (req, res) => {
         id: req.admin.id,
         email: req.admin.email,
         name: req.admin.name,
-        role: req.admin.role
+        role: req.admin.role,
+        /* what this admin may change (30 Nov 2026); null on an older account = everything but admins */
+        permissions: req.admin.permissions,
+        can: Object.fromEntries(Object.keys(require('../services/adminAudit').PERMS)
+          .map((k) => [k, require('../services/adminAudit').can(req.admin, k)])),
       }
     });
   } catch (error) {
@@ -171,6 +176,7 @@ exports.changePassword = async (req, res) => {
     
     console.log(`✅ [Admin Auth] Password changed for: ${req.admin.email}`);
     
+    require('../services/adminAudit').audit(req.admin, 'own_password_changed', { type: 'admin', id: req.admin.id, label: req.admin.email });
     res.json({
       success: true,
       message: 'Password changed successfully'
@@ -248,3 +254,16 @@ exports.logout = async (req, res) => {
 module.exports = exports;
 
 
+
+/** PUT /api/admin/auth/me {name} — an admin's own settings (30 Nov 2026) */
+exports.updateMe = async (req, res) => {
+  try {
+    const name = String((req.body && req.body.name) || '').trim().slice(0, 120);
+    if (!name) return res.status(400).json({ success: false, error: 'Enter your name.', message: 'Enter your name.' });
+    await query('UPDATE admin_users SET name = $2, updated_at = now() WHERE id = $1', [req.admin.id, name]);
+    await require('../services/adminAudit').audit(req.admin, 'own_name_changed', { type: 'admin', id: req.admin.id, label: req.admin.email }, { name });
+    res.json({ success: true, name });
+  } catch (e) {
+    res.status(500).json({ success: false, error: 'Could not save.', message: 'Could not save.' });
+  }
+};

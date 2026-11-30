@@ -19,7 +19,10 @@ const adminManage = require('../controllers/adminManageController');
 router.get('/insights/stats', adminAuth, adminInsights.stats);
 router.get('/insights/users', adminAuth, adminInsights.users);
 router.get('/insights/users/:id', adminAuth, adminInsights.user);
+router.get('/insights/users/:id/workbooks/:instanceId', adminAuth, adminInsights.workbookView);
 router.post('/insights/users/:id/reset-old', adminAuth, adminInsights.resetOld);
+router.post('/insights/users/bulk-delete', adminAuth, adminInsights.bulkDelete);
+router.get('/audit', adminAuth, adminManage.superOnly, adminInsights.audit);
 
 // ============================================
 // Admins: super admins only (30 Nov 2026)
@@ -55,6 +58,8 @@ router.get('/workbooks', adminAuth, adminController.getWorkbooks);
 router.post('/workbooks/upload', adminAuth, adminController.uploadWorkbook);
 // The current workbooks: the 27 JSON files, replaced by name (30 Nov 2026)
 router.post('/workbooks/current', adminAuth, express.json({ limit: '5mb' }), require('../controllers/adminWorkbookUploadController').uploadCurrent);
+router.post('/workbooks/bulk-delete', adminAuth, require('../controllers/adminWorkbookUploadController').bulkDelete);
+router.get('/workbooks/:id/file', adminAuth, require('../controllers/adminWorkbookUploadController').file);
 router.put('/workbooks/:id', adminAuth, adminController.updateWorkbook);
 router.delete('/workbooks/:id', adminAuth, adminController.deleteWorkbook);
 

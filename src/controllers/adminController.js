@@ -214,7 +214,13 @@ exports.deleteUser = async (req, res) => {
     if (!exists.rows.length) {
       return res.status(404).json({ success: false, error: 'User not found.', message: 'User not found.' });
     }
+    const auditSvc = require('../services/adminAudit');
+    if (!auditSvc.can(req.admin, 'members_delete')) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to delete members.', message: 'You do not have permission to delete members. Ask a super admin.' });
+    }
+    const who = (await query('SELECT email FROM users WHERE UPPER(id::text) = UPPER($1)', [userId])).rows[0] || {};
     const ok = await require('../services/di/accountDeletion').deleteNow(userId);
+    if (ok) await auditSvc.audit(req.admin, 'member_deleted', { type: 'member', id: userId, label: who.email || null });
     if (!ok) return res.status(500).json({ success: false, error: 'Failed to delete user', message: 'Failed to delete user' });
     console.log(`✅ [Admin] User deleted (full): ${userId} by ${req.admin ? req.admin.email : 'admin'}`);
     return res.status(200).json({ success: true });
@@ -401,9 +407,15 @@ exports.deleteWorkbook = async (req, res) => {
     }
     
     const workbookTitle = checkResult.rows[0].title;
+    const auditSvc = require('../services/adminAudit');
+    if (!auditSvc.can(req.admin, 'workbooks_manage')) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to delete workbooks.', message: 'You do not have permission to delete workbooks. Ask a super admin.' });
+    }
+    const started = (await query('SELECT count(*)::int AS n FROM workbook_instances WHERE workbook_id = $1::uuid', [id])).rows[0].n;
     
     // Delete workbook (cascades to instances and answers)
     await query('DELETE FROM workbooks WHERE id = $1::uuid', [id]);
+    await auditSvc.audit(req.admin, 'workbook_deleted', { type: 'workbook', id, label: workbookTitle }, { members_answers_removed: started });
     
     console.log(`✅ [Admin] Deleted workbook: ${workbookTitle} (${id})`);
     

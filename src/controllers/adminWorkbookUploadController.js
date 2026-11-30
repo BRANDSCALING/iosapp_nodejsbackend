@@ -9,6 +9,7 @@
  * re-sent file replaces its old content and members keep their saved answers.
  */
 const { query } = require('../config/database');
+const { can, audit } = require('../services/adminAudit');
 
 const KEYS = ['architect', 'alchemist', 'architect-leaning', 'alchemist-leaning', 'mixed'];
 /* the 27 names the workbook lookup can ask for (BS-DI-009 handover, 17 Nov 2026) */
@@ -27,6 +28,7 @@ const bad = (res, code, message) => res.status(code).json({ success: false, erro
 /** POST /api/admin/workbooks/current  { file_name, workbook: {title, name, typeId, subtype, workbook, part, structure} } */
 exports.uploadCurrent = async (req, res) => {
   try {
+    if (!can(req.admin, 'workbooks_manage')) return bad(res, 403, 'You do not have permission to upload workbooks. Ask a super admin.');
     const d = (req.body && req.body.workbook) || {};
     const name = String((req.body && req.body.file_name) || d.name || '').trim();
     if (!KNOWN.has(name)) {
@@ -45,9 +47,52 @@ exports.uploadCurrent = async (req, res) => {
         workbook = EXCLUDED.workbook, part = EXCLUDED.part, subtype = EXCLUDED.subtype
     `, [name, d.title || name, JSON.stringify(d.structure), d.typeId, wb, d.part != null ? Number(d.part) : null, d.subtype || null]);
     console.log(`📘 [Admin] ${req.admin ? req.admin.email : 'admin'} ${before.rows.length ? 'replaced' : 'added'} workbook ${name}`);
+    await audit(req.admin, before.rows.length ? 'workbook_replaced' : 'workbook_added', { type: 'workbook', id: name, label: d.title || name });
     res.json({ success: true, name, replaced: before.rows.length > 0 });
   } catch (e) {
     console.error('[Admin] workbook upload failed:', e.message);
     bad(res, 500, 'Could not save the workbook.');
+  }
+};
+
+/** POST /api/admin/workbooks/bulk-delete {ids} — deletes workbooks and every member's answers in them */
+exports.bulkDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'workbooks_manage')) return bad(res, 403, 'You do not have permission to delete workbooks. Ask a super admin.');
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    if (!ids.length) return bad(res, 400, 'Choose at least one workbook.');
+    const done = [];
+    for (const id of ids) {
+      const w = (await query('SELECT id, name, title FROM workbooks WHERE id::text = $1', [id])).rows[0];
+      if (!w) continue;
+      const started = (await query('SELECT count(*)::int AS n FROM workbook_instances WHERE workbook_id = $1', [w.id])).rows[0].n;
+      await query('DELETE FROM workbooks WHERE id = $1', [w.id]);
+      await audit(req.admin, 'workbook_deleted', { type: 'workbook', id: w.name, label: w.title || w.name }, { members_answers_removed: started, bulk: true });
+      done.push(w.name);
+    }
+    res.json({ success: true, deleted: done.length, names: done });
+  } catch (e) {
+    console.error('[Admin] bulk workbook delete failed:', e.message);
+    bad(res, 500, 'Could not delete the workbooks.');
+  }
+};
+
+/** GET /api/admin/workbooks/:id/file — the workbook exactly as the website serves it, in the
+ *  handover file's own format (title, name, typeId, subtype, workbook, part, structure), for the
+ *  portal's preview and download */
+exports.file = async (req, res) => {
+  try {
+    const w = (await query(`SELECT name, title, type_id, subtype, workbook, part, json_structure,
+        (SELECT count(*)::int FROM workbook_instances wi WHERE wi.workbook_id = w.id) AS started,
+        (SELECT count(*)::int FROM workbook_instances wi WHERE wi.workbook_id = w.id AND COALESCE((wi.data->>'completed')::boolean, false)) AS completed
+      FROM workbooks w WHERE w.id::text = $1 AND w.workbook IS NOT NULL`, [req.params.id])).rows[0];
+    if (!w) return bad(res, 404, 'That workbook was not found.');
+    let structure = w.json_structure;
+    for (let i = 0; i < 3 && typeof structure === 'string'; i += 1) { try { structure = JSON.parse(structure); } catch (e) { break; } }
+    res.json({ success: true, members: { started: w.started, completed: w.completed },
+      file: { title: w.title, name: w.name, typeId: w.type_id, subtype: w.subtype || '', workbook: w.workbook, part: w.part, structure } });
+  } catch (e) {
+    console.error('[Admin] workbook file failed:', e.message);
+    bad(res, 500, 'Could not load the workbook.');
   }
 };

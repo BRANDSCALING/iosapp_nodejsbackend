@@ -27,7 +27,7 @@ const adminAuth = async (req, res, next) => {
     
     // Get admin user from database
     const result = await query(
-      'SELECT id, email, name, role, is_active FROM admin_users WHERE id = $1::uuid AND is_active = TRUE',
+      'SELECT * FROM admin_users WHERE id = $1::uuid AND is_active = TRUE', /* * so permissions (0010) come too */
       [decoded.adminId]
     );
     
@@ -39,7 +39,9 @@ const adminAuth = async (req, res, next) => {
     }
     
     // Add admin user to request object
-    req.admin = result.rows[0];
+    const row = result.rows[0];
+    req.admin = { id: row.id, email: row.email, name: row.name, role: row.role, is_active: row.is_active,
+      permissions: row.permissions === undefined ? null : row.permissions };
     
     console.log(`✅ [Admin Auth] ${req.admin.email} authenticated for ${req.method} ${req.path}`);
     

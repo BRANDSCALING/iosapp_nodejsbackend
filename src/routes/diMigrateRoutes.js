@@ -168,4 +168,19 @@ router.post('/migrate-0009', async (req, res) => {
   }
 });
 
+/** POST /migrate-0010 — admin permissions and the activity record. Same key gate. */
+router.post('/migrate-0010', async (req, res) => {
+  const given = req.query.key || req.headers['x-webhook-key'] || '';
+  const expected = process.env.GHL_WEBHOOK_SECRET || '';
+  if (!expected || given !== expected) return res.status(401).json({ error: 'unauthorised' });
+  try {
+    await query(fs.readFileSync(path.join(__dirname, '../migrations/0010_admin_audit_permissions.sql'), 'utf8'));
+    const t = await query("SELECT to_regclass('admin_audit') IS NOT NULL AS audit, EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'admin_users' AND column_name = 'permissions') AS perms");
+    res.json({ applied: true, ...t.rows[0] });
+  } catch (e) {
+    console.error('[DI] migration 0010 failed:', e.message);
+    res.status(500).json({ applied: false, message: e.message });
+  }
+});
+
 module.exports = router;

@@ -23,6 +23,21 @@ const CUTOVER = process.env.ADMIN_CURRENT_SINCE || '2026-11-17';
 const { query, getClient } = require('../config/database');
 const { ednaProgressOf } = require('../services/di/notificationService');
 const credits = require('../services/di/creditService');
+const { can, audit } = require('../services/adminAudit');
+
+/* the answerable fields of a current workbook (questions, and tables members type into), so
+   the portal can say how much is filled and how much is left */
+function wbFields(structure) {
+  let st = structure;
+  for (let i = 0; i < 3 && typeof st === 'string'; i += 1) { try { st = JSON.parse(st); } catch (e) { return []; } }
+  const keys = [];
+  ((st && st.sections) || []).forEach((sec, si) => (sec.content || []).forEach((b, bi) => {
+    if (b.type === 'question') keys.push(b.fieldKey || ('q-' + si + '-' + bi));
+    else if (b.type === 'table' && b.fieldKey && b.tableConfig && b.tableConfig.columnInputs) keys.push(b.fieldKey);
+  }));
+  return keys;
+}
+const filled = (v) => v !== null && v !== undefined && String(v).trim() !== '' && String(v).trim() !== '[]';
 
 const SUB_TXT = {
   MS: 'Master Strategist', SB: 'Systemised Builder', IA: 'Internal Analyser', UA: 'The Ultimate Architect',
@@ -113,15 +128,17 @@ const ORDERS = (email, id) => rows(`
 exports.stats = async (req, res) => {
   try {
     const n = async (sql, p) => Number(((await one(sql, p)) || {}).n || 0);
-    /* current members only (joined since 17 Nov, or active on the new system since) */
+    /* every Brandscaling account (Munawar, 30 Nov: show all users); old results and old
+       workbooks are still left out of the E-DNA and workbook numbers */
     const all = await memberRows();
-    const mem = all.filter((m) => m.current);
+    const mem = all;
     const ago = (days) => Date.now() - days * 86400000;
     const done = mem.filter((m) => m.edna.status === 'completed');
     const types = {}; done.forEach((m) => { const t = String(m.edna.core || 'unknown').toLowerCase(); types[t] = (types[t] || 0) + 1; });
     const tiers = {}; mem.forEach((m) => { const t = m.tier || 'free'; tiers[t] = (tiers[t] || 0) + 1; });
     res.json({ success: true, stats: {
-      users: mem.length, old_accounts: all.length - mem.length,
+      users: mem.length, joined_since_new_site: mem.filter((m) => new Date(m.created_at) >= new Date(CUTOVER)).length,
+      old_data: mem.filter((m) => m.old_data).length,
       new_7d: mem.filter((m) => new Date(m.created_at).getTime() > ago(7)).length,
       new_30d: mem.filter((m) => new Date(m.created_at).getTime() > ago(30)).length,
       active_7d: mem.filter((m) => m.last_active_at && new Date(m.last_active_at).getTime() > ago(7)).length,
@@ -206,7 +223,8 @@ async function memberRows() {
         old_data: oldRes[k] || oldWb[k] ? { edna_taken_at: oldRes[k] ? oldRes[k].last_at : null, workbooks: oldWb[k] ? oldWb[k].n : 0 } : null,
       };
     });
-    return out;
+    /* Brandscaling members only: UCWS accounts belong to the Universal Credit app (30 Nov 2026) */
+    return out.filter((m) => m.organisation === 'Brandscaling');
   }
 }
 
@@ -244,9 +262,17 @@ exports.user = async (req, res) => {
       WHERE UPPER(user_id::text) = UPPER($1) ORDER BY date DESC, id LIMIT 200`, [id]);
     const rooms = await rows(`SELECT r.id, r.decision_text, r.status, r.created_at, m.role, m.joined_at, m.left_at
       FROM room_member m JOIN decision_room r ON r.id = m.room_id WHERE UPPER(m.user_id::text) = UPPER($1) ORDER BY m.joined_at DESC NULLS LAST`, [id]);
-    const workbooks = await rows(`SELECT wi.id AS instance_id, w.id AS workbook_id, w.name, w.title, w.workbook, w.part, w.subtype,
+    const workbooks = await rows(`SELECT wi.id AS instance_id, w.id AS workbook_id, w.name, w.title, w.workbook, w.part, w.subtype, w.json_structure,
       wi.created_at AS started_at, wi.last_saved_at, COALESCE((wi.data->>'completed')::boolean, false) AS completed
       FROM workbook_instances wi JOIN workbooks w ON w.id = wi.workbook_id AND w.workbook IS NOT NULL WHERE UPPER(wi.user_id::text) = UPPER($1) ORDER BY w.workbook NULLS LAST, w.part NULLS LAST, wi.created_at`, [id]);
+    for (const w of workbooks) {
+      const keys = wbFields(w.json_structure);
+      const ans = await rows('SELECT field_key, value FROM workbook_answers WHERE instance_id = $1', [w.instance_id]);
+      const done = new Set(ans.filter((a) => filled(a.value)).map((a) => a.field_key));
+      w.fields_total = keys.length;
+      w.fields_answered = keys.filter((k) => done.has(k)).length;
+      delete w.json_structure;
+    }
     const devices = await rows('SELECT device_name, platform, first_seen_at, last_seen_at FROM auth_device WHERE UPPER(user_id::text) = UPPER($1) ORDER BY last_seen_at DESC', [id]);
     const emails = await rows(`SELECT event, status, created_at FROM ghl_outbox WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at DESC LIMIT 50`, [id]);
     const balance = await safe(() => credits.balance(u.id), null);
@@ -309,6 +335,7 @@ exports.user = async (req, res) => {
  */
 exports.resetOld = async (req, res) => {
   const id = req.params.id;
+  if (!can(req.admin, 'members_reset')) return res.status(403).json({ success: false, message: 'You do not have permission to reset members. Ask a super admin.' });
   const client = await getClient();
   try {
     const u = (await client.query('SELECT id, email FROM users WHERE UPPER(id::text) = UPPER($1)', [id])).rows[0];
@@ -342,6 +369,7 @@ exports.resetOld = async (req, res) => {
     }
     await client.query('COMMIT');
     console.log(`♻️ [Admin] ${req.admin ? req.admin.email : 'admin'} reset old data for ${u.id}:`, JSON.stringify(out));
+    await audit(req.admin, 'member_reset', { type: 'member', id: u.id, label: u.email }, out);
     res.json({ success: true, removed: out });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
@@ -349,5 +377,84 @@ exports.resetOld = async (req, res) => {
     res.status(500).json({ success: false, message: 'Could not reset this member. Nothing was changed.' });
   } finally {
     client.release();
+  }
+};
+
+/** POST /api/admin/insights/users/bulk-delete {ids} — the full deletion for each, recorded one by one */
+exports.bulkDelete = async (req, res) => {
+  try {
+    if (!can(req.admin, 'members_delete')) return res.status(403).json({ success: false, message: 'You do not have permission to delete members. Ask a super admin.' });
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).slice(0, 200) : [];
+    if (!ids.length) return res.status(400).json({ success: false, message: 'Choose at least one member.' });
+    const del = require('../services/di/accountDeletion');
+    const done = []; const failed = [];
+    for (const id of ids) {
+      const u = await one('SELECT id, email FROM users WHERE UPPER(id::text) = UPPER($1)', [id]);
+      if (!u) { failed.push(id); continue; }
+      if (await del.deleteNow(u.id)) {
+        done.push(u.email);
+        await audit(req.admin, 'member_deleted', { type: 'member', id: u.id, label: u.email }, { bulk: true });
+      } else failed.push(u.email || id);
+    }
+    res.json({ success: true, deleted: done.length, failed });
+  } catch (e) {
+    console.error('[Admin] bulk member delete failed:', e.message);
+    res.status(500).json({ success: false, message: 'Could not delete the members.' });
+  }
+};
+
+/** GET /api/admin/audit — the activity record, newest first (super admins) */
+exports.audit = async (req, res) => {
+  try {
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 200));
+    const r = await rows(`SELECT id, admin_email, action, target_type, target_id, target_label, details, created_at
+      FROM admin_audit ORDER BY created_at DESC LIMIT $1`, [limit]);
+    res.json({ success: true, entries: r });
+  } catch (e) {
+    res.status(500).json({ success: false, message: 'Could not load the activity.' });
+  }
+};
+
+/**
+ * GET /api/admin/insights/users/:id/workbooks/:instanceId — one member's workbook exactly as
+ * the website gives it to them: the same file with the same words filled in from their E-DNA
+ * result (substitutePlaceholders, as GET /api/user/workbooks/:id/instance does), their answers,
+ * the two dashboard counts the workbook screen shows, and how much is filled. Read-only.
+ */
+exports.workbookView = async (req, res) => {
+  try {
+    const { id, instanceId } = req.params;
+    const inst = await one(`SELECT wi.id, wi.data, wi.last_saved_at, w.id AS workbook_id, w.name, w.title, w.workbook, w.part, w.json_structure
+      FROM workbook_instances wi JOIN workbooks w ON w.id = wi.workbook_id
+      WHERE wi.id::text = $2 AND UPPER(wi.user_id::text) = UPPER($1)`, [id, instanceId]);
+    if (!inst) return res.status(404).json({ success: false, message: 'That workbook was not found for this member.' });
+    const u = await one('SELECT first_name, last_name, name, email FROM users WHERE UPPER(id::text) = UPPER($1)', [id]);
+    const latest = await one('SELECT layer7_result FROM user_quiz_results WHERE UPPER(user_id::text) = UPPER($1) ORDER BY completed_at DESC LIMIT 1', [id]);
+    const v2 = v2Of(latest);
+    let structure = inst.json_structure;
+    for (let i = 0; i < 3 && typeof structure === 'string'; i += 1) { try { structure = JSON.parse(structure); } catch (e) { break; } }
+    if (inst.workbook && v2) {
+      try { structure = require('../services/edna/placeholders').substitutePlaceholders(structure, v2).structure; } catch (e) { /* show the file unfilled */ }
+    }
+    const answers = {};
+    (await rows('SELECT field_key, value FROM workbook_answers WHERE instance_id = $1', [inst.id])).forEach((a) => { answers[a.field_key] = a.value; });
+    const keys = wbFields(structure);
+    const summary = (await one(`SELECT count(*)::int AS decisions,
+        count(*) FILTER (WHERE switched = false AND finished_loop IS NOT NULL)::int AS held
+      FROM decision_log WHERE UPPER(user_id::text) = UPPER($1) AND date >= CURRENT_DATE - 30`, [id])) || {};
+    let typeKey = null;
+    try { typeKey = v2 ? require('../services/edna/workbookSelect').fiveWayKey(v2.result) : null; } catch (e) { typeKey = null; }
+    res.json({ success: true, view: {
+      member: (u && ([u.first_name, u.last_name].filter(Boolean).join(' ') || u.name || u.email)) || 'Member',
+      type_key: typeKey,
+      workbook: { title: inst.title, name: inst.name, workbook: inst.workbook, part: inst.part, structure },
+      answers, answerCount: Object.keys(answers).length,
+      isCompleted: !!(inst.data && inst.data.completed), last_saved_at: inst.last_saved_at,
+      progress: { total: keys.length, answered: keys.filter((k) => filled(answers[k])).length },
+      summary: { decisions: summary.decisions || 0, held: summary.held || 0 },
+    } });
+  } catch (e) {
+    console.error('[Admin] workbook view failed:', e.message);
+    res.status(500).json({ success: false, message: 'Could not open this workbook.' });
   }
 };
