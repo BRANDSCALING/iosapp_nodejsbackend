@@ -40,6 +40,8 @@ async function addAdmin(req, res) {
     const name = String((req.body && req.body.name) || '').trim().slice(0, 120) || null;
     const role = ROLES.includes(req.body && req.body.role) ? req.body.role : 'admin';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(res, 400, 'Enter a full email address.');
+    /* the invitation greets the new admin by name (Munawar, 30 Nov: "Hi [name]", not a company) */
+    if (!name) return bad(res, 400, 'Enter the admin\'s name: the invitation email greets them by it.');
     const exists = await query('SELECT id, is_active FROM admin_users WHERE LOWER(email) = $1', [email]);
     if (exists.rows.length) return bad(res, 409, 'That email is already an admin. Use "Send the link again" on their row.');
     const perms = cleanPerms(req.body && req.body.permissions);

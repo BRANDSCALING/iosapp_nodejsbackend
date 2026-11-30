@@ -20,6 +20,7 @@ router.get('/insights/stats', adminAuth, adminInsights.stats);
 router.get('/insights/users', adminAuth, adminInsights.users);
 router.get('/insights/users/:id', adminAuth, adminInsights.user);
 router.get('/insights/users/:id/workbooks/:instanceId', adminAuth, adminInsights.workbookView);
+router.get('/insights/users/:id/edna-report', adminAuth, adminInsights.ednaReport);
 router.post('/insights/users/:id/reset-old', adminAuth, adminInsights.resetOld);
 router.post('/insights/users/bulk-delete', adminAuth, adminInsights.bulkDelete);
 router.get('/audit', adminAuth, adminManage.superOnly, adminInsights.audit);

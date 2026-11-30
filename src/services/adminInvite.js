@@ -25,7 +25,9 @@ async function sendInviteEmail({ email, name, link, invitedBy }) {
   try {
     const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
     const ses = new SESv2Client({ region: process.env.AWS_REGION || 'us-east-1' });
-    const hi = name ? 'Hi ' + String(name).split(/\s+/)[0] + ',' : 'Hi,';
+    /* the admin's own first name; a team account's name ("Brandscaling Support") is not a person's */
+    const first = name ? String(name).trim().split(/\s+/)[0] : '';
+    const hi = first && !/^brandscaling$/i.test(first) ? 'Hi ' + first + ',' : 'Hi,';
     const who = invitedBy ? invitedBy + ' has added you' : 'You have been added';
     const text = `${hi}\n\n${who} as an admin of the Brandscaling Admin Portal.\n\nSet your password here (the link works once and lasts 7 days):\n${link}\n\nThen sign in at ${PORTAL()}/login with this email address.\n\nIf you did not expect this, ignore this email.\n\nBrandscaling`;
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#0B0B0B;max-width:560px">

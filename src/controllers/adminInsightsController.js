@@ -484,3 +484,29 @@ exports.workbookMembers = async (req, res) => {
     res.status(500).json({ success: false, message: 'Could not load the members.' });
   }
 };
+
+/**
+ * GET /api/admin/insights/users/:id/edna-report — the member's E-DNA as stored in the database:
+ * the saved answers of their latest current-format result (the same record the website and the
+ * iOS app restore the report from), for the portal to show the basic and Advanced reports
+ * exactly as the member sees them. Read-only.
+ */
+exports.ednaReport = async (req, res) => {
+  try {
+    const id = req.params.id;
+    const u = await one('SELECT first_name, last_name, name, email FROM users WHERE UPPER(id::text) = UPPER($1)', [id]);
+    if (!u) return res.status(404).json({ success: false, message: 'That member was not found.' });
+    const latest = await one(`SELECT layer7_result, full_result_purchased, completed_at FROM user_quiz_results
+      WHERE UPPER(user_id::text) = UPPER($1) ORDER BY completed_at DESC NULLS LAST LIMIT 1`, [id]);
+    const v2 = v2Of(latest);
+    if (!v2 || !v2.answers) return res.status(404).json({ success: false, message: 'This member has no result from the current E-DNA.' });
+    res.json({ success: true, report: {
+      member: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.name || u.email,
+      answers: v2.answers, savedAt: v2.savedAt || null, completed_at: latest.completed_at,
+      purchased: !!latest.full_result_purchased,
+    } });
+  } catch (e) {
+    console.error('[Admin] edna report failed:', e.message);
+    res.status(500).json({ success: false, message: 'Could not load the report.' });
+  }
+};
