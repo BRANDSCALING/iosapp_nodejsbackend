@@ -157,12 +157,16 @@ router.get('/android', (req, res) => {
     Expires: '0',
   });
 
-  // Work-app callers (1.x) — see the header comment. UCES Android (2.x) and
-  // callers without the header fall through to the UCES values below, exactly
-  // as before this branch existed. Revisit the prefix test if the work app
-  // ever reaches 2.x numbering.
+  // Work-app callers (1.x) — see the header comment. UCES Android's gate has
+  // always sent X-App-Version (ApiClient's appConfigOkHttp interceptor), while
+  // the shipped Brandscaling work app (1.4, AppUpdateService) sends a bare
+  // request with NO headers at all. So a header-less caller here is the work
+  // app, not UCES — serving it the UCES values showed Brandscaling users
+  // "Allianz Housing is now UCES" and locked them out (seen 21 Dec). Callers
+  // WITH a non-1.x header (UCES 2.x) keep the UCES values. Revisit the prefix
+  // test if the work app ever reaches 2.x numbering.
   const callerVersion = String(req.get('X-App-Version') || '');
-  if (/^1\./.test(callerVersion)) {
+  if (/^1\./.test(callerVersion) || callerVersion === '') {
     return res.json(brandscalingAndroidPayload());
   }
 
