@@ -579,11 +579,19 @@ router.get('/edna', async (req, res) => {
       p6: (p6 || []).map((d) => ({ dom: d.dom, result: d.result })),
       p7: ((p7.beliefs) || []).map((b) => ({ belief: b.belief, result: b.none ? 'No single answer' : b.result })),
       retake,
-      assessments: envs.map((x) => ({
-        date: x.row.completed_at,
-        name: (x.env.ednaV2.result.p1 || {}).result || '',
-        purchased: !!x.row.full_result_purchased,
-      })),
+      assessments: envs.map((x) => {
+        /* the same final-lean rule as the headline (BS-DI-003 §3.9): the history row
+           said the raw Part 1 lean and disagreed with the name above it (seen 22 Dec) */
+        const xr = x.env.ednaV2.result; const xp1 = xr.p1 || {};
+        const xlean = (xp1.core === 'mixed' ? ((xr.p2 && xr.p2.lean) || xp1.lean) : xp1.lean) || null;
+        return {
+          date: x.row.completed_at,
+          name: xp1.core === 'mixed' && xlean
+            ? 'Mixed (' + (xlean === 'architect' ? 'Architect' : 'Alchemist') + '-leaning)'
+            : xp1.result || '',
+          purchased: !!x.row.full_result_purchased,
+        };
+      }),
     });
   } catch (e) {
     console.error('[DI] edna failed:', e.message);
@@ -1020,7 +1028,9 @@ router.get('/account/export', async (req, res) => {
         SELECT r.*, m.role AS my_role, m.consent_at AS my_consent_at
         FROM decision_room r JOIN room_member m ON m.room_id = r.id
         WHERE UPPER(m.user_id::text) = UPPER($1) ORDER BY r.created_at`),
-      room_entries: await one('SELECT * FROM room_entry WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at'),
+      room_entries: await one(`
+        SELECT e.* FROM room_entry e JOIN room_member m ON m.id = e.member_id
+        WHERE UPPER(m.user_id::text) = UPPER($1) ORDER BY e.created_at`),
       credits: await one('SELECT * FROM credit_ledger WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at'),
       notification_prefs: await one('SELECT event, push, email FROM notification_pref WHERE UPPER(user_id::text) = UPPER($1)'),
       devices: await one('SELECT device_name, platform, first_seen_at, last_seen_at FROM auth_device WHERE UPPER(user_id::text) = UPPER($1)'),
