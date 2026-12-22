@@ -523,7 +523,12 @@ router.get('/edna', async (req, res) => {
     const p4 = R.p4 || {}; const p5 = R.p5 || {}; const p6 = R.p6 || []; const p7 = R.p7 || {};
     const SUB = CONTENT.SUBTYPES || {};
 
-    const core = p1.core; const lean = p1.lean || null;
+    const core = p1.core;
+    /* BS-DI-003 §3.9: Part 2 can set or REVERSE the leaning — result.p2.lean is the final
+       one. /profile (fiveWayKey) already applies this; the report said the raw Part 1 lean,
+       so the two endpoints could disagree about the same person (seen 22 Dec: profile
+       architect-leaning, report "Mixed (Alchemist-leaning)"). One rule everywhere now. */
+    const lean = (core === 'mixed' ? ((R.p2 && R.p2.lean) || p1.lean) : p1.lean) || null;
     const first = core === 'architect' ? 'logic' : core === 'alchemist' ? 'feeling'
       : lean === 'architect' ? 'logic' : lean === 'alchemist' ? 'feeling' : null;
     const switched = p1.switched || [];
@@ -556,7 +561,9 @@ router.get('/edna', async (req, res) => {
     res.json({
       taken: true,
       purchased,
-      name: p1.result || (core === 'architect' ? 'Architect' : core === 'alchemist' ? 'Alchemist' : 'Mixed'),
+      name: core === 'mixed' && lean
+        ? 'Mixed (' + (lean === 'architect' ? 'Architect' : 'Alchemist') + '-leaning)'
+        : p1.result || (core === 'architect' ? 'Architect' : core === 'alchemist' ? 'Alchemist' : 'Mixed'),
       first,
       light: mixedType,
       stress,
