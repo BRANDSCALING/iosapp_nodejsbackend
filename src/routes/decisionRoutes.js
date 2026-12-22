@@ -950,6 +950,90 @@ router.post('/account/delete/cancel', async (req, res) => {
 });
 
 /**
+ * POST /edna/consent — Settings · Consent and sharing · Part 5 comparison (22 Dec 2026).
+ * Withdrawing DELETES the stored comparison (style, patterns, strengths) from every stored
+ * result and sets consent false — "it is not hidden" (the settings page's own words). The
+ * button existed on the website and in the apps with nothing behind it; this is the first
+ * wiring. Only {consent:false} is accepted: consent is granted in the assessment itself,
+ * and a retake regenerates the comparison.
+ */
+router.post('/edna/consent', async (req, res) => {
+  try {
+    if ((req.body || {}).consent !== false) {
+      return res.status(400).json({ error: 'validation', message: 'Consent is given in the assessment; here it can only be withdrawn.' });
+    }
+    const r = await query(
+      'SELECT id, layer7_result FROM user_quiz_results WHERE UPPER(user_id::text) = UPPER($1)',
+      [req.userId]);
+    let changed = 0;
+    for (const row of r.rows) {
+      const env = unwrapLayer7(row.layer7_result);
+      const p5 = env && env.ednaV2 && env.ednaV2.result && env.ednaV2.result.p5;
+      if (!p5 || (p5.consent === false && !p5.style && !p5.patterns && !p5.strengths)) continue;
+      p5.consent = false;
+      delete p5.style; delete p5.patterns; delete p5.strengths;
+      await query('UPDATE user_quiz_results SET layer7_result = $2 WHERE id = $1',
+        [row.id, JSON.stringify(env)]);
+      changed += 1;
+    }
+    res.json({ withdrawn: true, results_updated: changed });
+  } catch (e) {
+    console.error('[DI] consent withdraw failed:', e.message);
+    res.status(500).json({ error: 'server', message: 'Something went wrong on our side.' });
+  }
+});
+
+/**
+ * GET /account/export — Settings · Take a copy · "Download my data" (the person's right
+ * under the Privacy Policy): everything held on the account, one JSON document. Verified
+ * sign-in required, like deletion — an x-user-id header alone must not export an account.
+ */
+router.get('/account/export', async (req, res) => {
+  try {
+    const p = await verifyBearer(req);
+    if (!p || !p.sub) return res.status(401).json({ error: 'verified_token_required', message: 'Sign in again, then try once more.' });
+    const uid = p.sub;
+    const one = async (sql) => (await query(sql, [uid])).rows;
+    const user = (await query(`
+      SELECT id, email, name, first_name, last_name, phone, country, time_zone, business_name,
+             tier, created_at, notify_quiet_hours, notify_group_bundle,
+             delete_requested_at, delete_after
+      FROM users WHERE UPPER(id::text) = UPPER($1)`, [uid])).rows[0] || null;
+    const results = (await query(`
+      SELECT layer7_result, layer1_core_type, layer2_subtype, full_result_purchased, completed_at
+      FROM user_quiz_results WHERE UPPER(user_id::text) = UPPER($1) ORDER BY completed_at DESC`, [uid]))
+      .rows.map((row) => ({
+        completed_at: row.completed_at,
+        purchased: !!row.full_result_purchased,
+        result: (unwrapLayer7(row.layer7_result) || {}).ednaV2
+          || { core_type: row.layer1_core_type, subtype: row.layer2_subtype },
+      }));
+    const out = {
+      exported_at: new Date().toISOString(),
+      account: user,
+      edna_results: results,
+      decisions: await one('SELECT * FROM decision WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at'),
+      decision_entries: await one(
+        'SELECT e.* FROM decision_entry e JOIN decision d ON d.id = e.decision_id WHERE UPPER(d.user_id::text) = UPPER($1) ORDER BY e.created_at'),
+      decision_log: await one('SELECT * FROM decision_log WHERE UPPER(user_id::text) = UPPER($1) ORDER BY date'),
+      rooms: await one(`
+        SELECT r.*, m.role AS my_role, m.consent_at AS my_consent_at
+        FROM decision_room r JOIN room_member m ON m.room_id = r.id
+        WHERE UPPER(m.user_id::text) = UPPER($1) ORDER BY r.created_at`),
+      room_entries: await one('SELECT * FROM room_entry WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at'),
+      credits: await one('SELECT * FROM credit_ledger WHERE UPPER(user_id::text) = UPPER($1) ORDER BY created_at'),
+      notification_prefs: await one('SELECT event, push, email FROM notification_pref WHERE UPPER(user_id::text) = UPPER($1)'),
+      devices: await one('SELECT device_name, platform, first_seen_at, last_seen_at FROM auth_device WHERE UPPER(user_id::text) = UPPER($1)'),
+    };
+    res.setHeader('Content-Disposition', 'attachment; filename="brandscaling-my-data.json"');
+    res.json(out);
+  } catch (e) {
+    console.error('[DI] export failed:', e.message);
+    res.status(500).json({ error: 'server', message: 'Something went wrong on our side.' });
+  }
+});
+
+/**
  * Settings · Security (25 Nov): the devices this person signs in from. The web app reports
  * itself once per load; the list is what auth_device has seen, newest first.
  */

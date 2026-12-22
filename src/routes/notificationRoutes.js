@@ -59,12 +59,19 @@ router.get('/notification-prefs', async (req, res) => {
       'SELECT event, push, email FROM notification_pref WHERE UPPER(user_id::text) = UPPER($1)',
       [req.userId])).rows;
     const map = Object.fromEntries(saved.map((r) => [r.event, r]));
+    /* the two switches above the per-event table (BS-AI-009 §6): quiet hours and group
+       bundling, both ON until the person turns them off (migration 0012) */
+    const u = (await query(
+      'SELECT notify_quiet_hours, notify_group_bundle FROM users WHERE UPPER(id::text) = UPPER($1)',
+      [req.userId])).rows[0] || {};
     res.json({
       prefs: SWITCHABLE.map((ev) => ({
         event: ev,
         push: map[ev] ? map[ev].push !== false : true,
         email: map[ev] ? map[ev].email !== false : true,
       })),
+      quiet_hours: u.notify_quiet_hours !== false,
+      group_messages: u.notify_group_bundle !== false,
       always_on: ['N15'],
     });
   } catch (e) {
@@ -73,10 +80,19 @@ router.get('/notification-prefs', async (req, res) => {
   }
 });
 
-/** PUT /notification-prefs — {event, push?, email?} */
+/** PUT /notification-prefs — {event, push?, email?} for one row of the table, or
+ *  {quiet_hours} / {group_messages} for the two switches above it. */
 router.put('/notification-prefs', async (req, res) => {
   try {
-    const { event, push = true, email = true } = req.body || {};
+    const b = req.body || {};
+    if ('quiet_hours' in b || 'group_messages' in b) {
+      const sets = []; const vals = [req.userId];
+      if ('quiet_hours' in b) { vals.push(!!b.quiet_hours); sets.push('notify_quiet_hours = $' + vals.length); }
+      if ('group_messages' in b) { vals.push(!!b.group_messages); sets.push('notify_group_bundle = $' + vals.length); }
+      await query('UPDATE users SET ' + sets.join(', ') + ' WHERE UPPER(id::text) = UPPER($1)', vals);
+      return res.json({ saved: true });
+    }
+    const { event, push = true, email = true } = b;
     if (!SWITCHABLE.includes(event)) {
       return res.status(400).json({ error: 'validation', message: 'Security and legal notices stay on; that event cannot be changed.' });
     }
