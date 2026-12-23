@@ -179,6 +179,15 @@ exports.completeAssessment = async (req, res) => {
 
     console.log(`✅ [EDNA v2] Stored web assessment for ${uid} (session ${sessionId})`);
 
+    /* An In-App Purchase already on this account unlocks the new result row too — a retake
+       must never re-lock a bought Advanced Report (iap_purchase, 23 Dec 2026). */
+    try {
+      const iap = await query('SELECT 1 FROM iap_purchase WHERE UPPER(user_id::text) = UPPER($1) LIMIT 1', [uid]);
+      if (iap.rows.length > 0) {
+        await query('UPDATE user_quiz_results SET full_result_purchased = true WHERE UPPER(user_id::text) = UPPER($1)', [uid]);
+      }
+    } catch (e) { /* table absent until migration 0013 runs */ }
+
     /* A GHL purchase made before this result existed is applied now (ghl_pending_purchases). */
     try {
       const buyerEmail = (email || token.email || '').trim().toLowerCase();

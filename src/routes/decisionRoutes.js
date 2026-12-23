@@ -1044,6 +1044,65 @@ router.get('/account/export', async (req, res) => {
 });
 
 /**
+ * POST /edna/purchase/confirm — the app reports a completed App Store / Play Store purchase
+ * of the Advanced Report (23 Dec 2026). Verified sign-in required: this grants paid content,
+ * so a legacy x-user-id header alone must never reach it. The raw store proof is stored in
+ * iap_purchase (iOS: StoreKit 2 signed-transaction JWS; Android: Play purchase token) for
+ * server-side re-verification once store API credentials exist; until then the UNIQUE
+ * transaction_id stops one receipt from unlocking a second account. Does what the RevenueCat
+ * webhook does, but immediately: full_result_purchased, the 10 decisions, the purchase email —
+ * each idempotent across both paths (credits dedup on source='purchase_99' per account, the
+ * email on the same GHL dedup key the webhook uses).
+ */
+const IAP_PRODUCTS = ['com.brandscaling.app.edna.fullreport', 'com.brandscaling.edna.full_report'];
+router.post('/edna/purchase/confirm', async (req, res) => {
+  try {
+    const p = await verifyBearer(req);
+    if (!p || !p.sub) return res.status(401).json({ error: 'verified_token_required', message: 'Sign in again, then try once more.' });
+    const uid = p.sub;
+    const b = req.body || {};
+    const platform = b.platform;
+    const productId = b.product_id;
+    const transactionId = typeof b.transaction_id === 'string' ? b.transaction_id.trim() : '';
+    if (!['ios', 'android'].includes(platform) || !IAP_PRODUCTS.includes(productId) ||
+        !transactionId || transactionId.length > 200) {
+      return res.status(400).json({ error: 'validation', message: 'platform, product_id and transaction_id are required.' });
+    }
+    const existing = await query('SELECT user_id FROM iap_purchase WHERE transaction_id = $1', [transactionId]);
+    if (existing.rows.length > 0 && String(existing.rows[0].user_id).toUpperCase() !== String(uid).toUpperCase()) {
+      return res.status(409).json({ error: 'claimed', message: 'This purchase is already attached to another account.' });
+    }
+    if (existing.rows.length === 0) {
+      await query(`
+        INSERT INTO iap_purchase (user_id, platform, product_id, transaction_id, receipt)
+        VALUES ($1::uuid, $2, $3, $4, $5) ON CONFLICT (transaction_id) DO NOTHING
+      `, [uid, platform, productId, transactionId,
+          typeof b.receipt === 'string' ? b.receipt.slice(0, 20000) : null]);
+    }
+    const updated = await query(
+      'UPDATE user_quiz_results SET full_result_purchased = true WHERE UPPER(user_id::text) = UPPER($1)', [uid]);
+    // The same 10 decisions as the web £99 (BS-AI-007) — once per account, whichever path lands first.
+    let creditsGranted = false;
+    const dup = await query(
+      `SELECT 1 FROM credit_grant WHERE UPPER(user_id::text) = UPPER($1) AND source = 'purchase_99' LIMIT 1`, [uid]);
+    if (dup.rows.length === 0) {
+      await credits.grant(uid, 'purchase_99', 10, { stripeEventId: `iap:${platform}:${transactionId}`.slice(0, 200) });
+      creditsGranted = true;
+    }
+    queueGhl({
+      userId: uid,
+      event: 'purchase.completed',
+      extra: { product: 'detailed_report', source: platform === 'ios' ? 'app_store' : 'play_store' },
+      dedup: `purchase.completed:detailed_report:${String(uid).toUpperCase()}`,
+    }).catch(() => {});
+    res.json({ purchased: true, results_updated: updated.rowCount, credits_granted: creditsGranted });
+  } catch (e) {
+    console.error('[DI] purchase confirm failed:', e.message);
+    res.status(500).json({ error: 'server', message: 'Something went wrong on our side.' });
+  }
+});
+
+/**
  * Settings · Security (25 Nov): the devices this person signs in from. The web app reports
  * itself once per load; the list is what auth_device has seen, newest first.
  */

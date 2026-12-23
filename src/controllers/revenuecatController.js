@@ -43,8 +43,14 @@ const handleWebhook = async (req, res) => {
             try {
                 const credits = require('../services/di/creditService');
                 const rcEventId = `rc:${event.id || `${appUserId}:${event.purchased_at_ms || ''}`}`;
+                // Idempotent on the RevenueCat event id AND per account: the app now also
+                // confirms the purchase directly (/api/di/edna/purchase/confirm, 23 Dec 2026),
+                // so whichever path lands first grants the 10 credits and the other skips.
                 const dup = await query(
-                    `SELECT 1 FROM credit_grant WHERE stripe_event_id = $1 LIMIT 1`, [rcEventId]);
+                    `SELECT 1 FROM credit_grant
+                     WHERE stripe_event_id = $1
+                        OR (UPPER(user_id::text) = UPPER($2) AND source = 'purchase_99')
+                     LIMIT 1`, [rcEventId, appUserId]);
                 if (dup.rows.length === 0) {
                     await credits.grant(appUserId, 'purchase_99', 10, { stripeEventId: rcEventId });
                     console.log(`🎁 [RevenueCat] Granted 10 credits to ${appUserId}`);
