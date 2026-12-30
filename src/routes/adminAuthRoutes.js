@@ -19,6 +19,7 @@ router.post('/login', adminAuthController.login);
 const adminManage = require('../controllers/adminManageController');
 router.get('/invite/:token', adminManage.inviteInfo);
 router.post('/set-password', adminManage.setPassword);
+router.post('/forgot', adminManage.forgotPassword); // public: emails a single-use reset link (30 Dec 2026)
 
 // ============================================
 // Protected routes (authentication required)

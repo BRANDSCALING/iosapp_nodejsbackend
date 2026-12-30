@@ -27,7 +27,7 @@ function vimeoHeaders() {
 exports.listBooks = async (req, res) => {
   try {
     const books = await query(`
-      SELECT b.code, b.author_name, b.title, b.vimeo_ref, b.created_at,
+      SELECT b.code, b.author_name, b.title, b.vimeo_ref, b.affiliate_id, b.affiliate_name, b.created_at,
         (SELECT COUNT(*) FROM pm_click c WHERE c.book_code = b.code)::int AS clicks,
         (SELECT COUNT(DISTINCT c.visitor_id) FROM pm_click c WHERE c.book_code = b.code)::int AS visitors,
         (SELECT COALESCE(ROUND(AVG(w.pct)), 0) FROM pm_watch w WHERE w.book_code = b.code)::int AS avg_watch_pct,
@@ -61,12 +61,18 @@ exports.saveBook = async (req, res) => {
     }
     if (!author) return res.status(400).json({ error: 'author_name required' });
     if (!vimeo) return res.status(400).json({ error: 'vimeo_ref required' });
+    /* the author's universal affiliate identity — the same id/name the business uses
+       everywhere (GHL included); rides into the Buy link (30 Dec 2026) */
+    const affId = String(req.body.affiliate_id || '').trim() || null;
+    const affName = String(req.body.affiliate_name || '').trim() || null;
     const r = await query(`
-      INSERT INTO pm_book (code, author_name, title, vimeo_ref) VALUES ($1, $2, $3, $4)
-      ON CONFLICT (code) DO UPDATE SET author_name = $2, title = $3, vimeo_ref = $4
-      RETURNING (xmax = 0) AS created`, [code, author, title, vimeo]);
+      INSERT INTO pm_book (code, author_name, title, vimeo_ref, affiliate_id, affiliate_name)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (code) DO UPDATE SET author_name = $2, title = $3, vimeo_ref = $4,
+        affiliate_id = $5, affiliate_name = $6
+      RETURNING (xmax = 0) AS created`, [code, author, title, vimeo, affId, affName]);
     await audit(req.admin, r.rows[0].created ? 'pm_book_created' : 'pm_book_updated',
-      { type: 'pm_book', id: code, label: author }, { vimeo_ref: vimeo });
+      { type: 'pm_book', id: code, label: author }, { vimeo_ref: vimeo, affiliate_id: affId });
     res.json({ ok: true, created: r.rows[0].created });
   } catch (e) {
     console.error('[PM admin] saveBook failed:', e.message);

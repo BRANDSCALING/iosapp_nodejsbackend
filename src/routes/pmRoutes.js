@@ -206,7 +206,7 @@ document.getElementById('buy').onclick = async () => {
 router.get('/:code', async (req, res) => {
   try {
     const code = String(req.params.code).toLowerCase();
-    const b = await query('SELECT code, author_name, title, vimeo_ref FROM pm_book WHERE code = $1', [code]);
+    const b = await query('SELECT * FROM pm_book WHERE code = $1', [code]);
     if (!b.rows.length) {
       return res.status(404).type('html')
         .send('<!DOCTYPE html><meta charset="utf-8"><title>Not found</title><p style="font-family:system-ui;margin:40px">This masterclass link is not live yet.</p>');
@@ -226,9 +226,14 @@ router.get('/:code', async (req, res) => {
       'INSERT INTO pm_click (book_code, visitor_id, user_agent) VALUES ($1, $2, $3)',
       [book.code, visitorId, String(req.headers['user-agent'] || '').slice(0, 300)]);
 
+    /* the author's universal affiliate identity rides into the checkout alongside the
+       visitor reference, so GHL's own affiliate commission can key on it too */
+    const aff =
+      (book.affiliate_id ? `&pm_aff_id=${encodeURIComponent(book.affiliate_id)}` : '') +
+      (book.affiliate_name ? `&pm_aff_name=${encodeURIComponent(book.affiliate_name)}` : '');
     const checkoutBase = process.env.PM_CHECKOUT_URL || '';
     const buyHref = checkoutBase
-      ? `${checkoutBase}${checkoutBase.includes('?') ? '&' : '?'}pm_ref=${visitorId}&pm_book=${encodeURIComponent(book.code)}`
+      ? `${checkoutBase}${checkoutBase.includes('?') ? '&' : '?'}pm_ref=${visitorId}&pm_book=${encodeURIComponent(book.code)}${aff}`
       : `/m/${encodeURIComponent(book.code)}/checkout-sim`;
     const embed = playerUrl(book.vimeo_ref);
 
@@ -238,6 +243,8 @@ router.get('/:code', async (req, res) => {
 <title>${esc(book.title)}</title>
 <style>
   body{font-family:-apple-system,system-ui,sans-serif;background:#F8F4EF;color:#1a1a1a;margin:0}
+  .brand{display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-bottom:1px solid #E9E2D9}
+  .brand img{height:32px;width:auto}
   .wrap{max-width:860px;margin:0 auto;padding:24px 16px 48px}
   .kicker{color:#42047D;font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
   h1{font-size:26px;margin:6px 0 2px}
@@ -248,6 +255,7 @@ router.get('/:code', async (req, res) => {
        border-radius:12px;padding:16px;font-size:16px;font-weight:700}
   .fine{color:#777;font-size:12px;text-align:center;margin-top:14px}
 </style></head><body>
+<div class="brand"><img src="https://www.brandscaling.co.uk/home/assets/logo-bs.png" alt="Brandscaling"></div>
 <div class="wrap">
   <div class="kicker">Property Masters 27 Playbook</div>
   <h1>${esc(book.title)}</h1>

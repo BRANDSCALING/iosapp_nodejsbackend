@@ -183,6 +183,20 @@ router.post('/migrate-0010', async (req, res) => {
   }
 });
 
+/** POST /migrate-0015 — Property Masters: affiliate id/name on each book. Same key gate. */
+router.post('/migrate-0015', async (req, res) => {
+  const given = req.query.key || req.headers['x-webhook-key'] || '';
+  const expected = process.env.GHL_WEBHOOK_SECRET || '';
+  if (!expected || given !== expected) return res.status(401).json({ error: 'unauthorised' });
+  try {
+    await query(fs.readFileSync(path.join(__dirname, '../migrations/0015_pm_affiliate.sql'), 'utf8'));
+    res.json({ applied: true });
+  } catch (e) {
+    console.error('[DI] migration 0015 failed:', e.message);
+    res.status(500).json({ applied: false, message: e.message });
+  }
+});
+
 /** POST /migrate-0014 — Property Masters book tracking (clicks, watch, purchases). Same key gate. */
 router.post('/migrate-0014', async (req, res) => {
   const given = req.query.key || req.headers['x-webhook-key'] || '';

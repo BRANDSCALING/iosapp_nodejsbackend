@@ -125,4 +125,29 @@ async function setPassword(req, res) {
   }
 }
 
-module.exports = { superOnly, listAdmins, addAdmin, resendInvite, updateAdmin, inviteInfo, setPassword };
+/** POST /auth/forgot {email} — public (30 Dec 2026, Munawar locked himself out). Sends
+ *  the same single-use set-password link as an invite, reset-worded. Always answers the
+ *  same whether or not the email is an admin, so the form never reveals who is one. */
+async function forgotPassword(req, res) {
+  try {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    if (email.includes('@')) {
+      const a = await query(
+        'SELECT id, email, name FROM admin_users WHERE LOWER(email) = $1 AND is_active = TRUE LIMIT 1',
+        [email]);
+      if (a.rows.length) {
+        const inv = await invites.createInvite(a.rows[0].id, 'forgot-password');
+        await invites.sendResetEmail({ email: a.rows[0].email, name: a.rows[0].name, link: inv.link });
+        console.log(`🔑 [Admin] password reset link sent to ${a.rows[0].email}`);
+      } else {
+        console.log(`🔑 [Admin] forgot-password for unknown email (no email sent)`);
+      }
+    }
+    return res.json({ success: true, message: 'If that email belongs to an admin, a reset link is on its way.' });
+  } catch (e) {
+    console.error('❌ [Admin] forgot-password failed:', e.message);
+    return res.json({ success: true, message: 'If that email belongs to an admin, a reset link is on its way.' });
+  }
+}
+
+module.exports = { superOnly, listAdmins, addAdmin, resendInvite, updateAdmin, inviteInfo, setPassword, forgotPassword };

@@ -47,6 +47,32 @@ async function sendInviteEmail({ email, name, link, invitedBy }) {
   }
 }
 
+/** The forgot-password email (30 Dec 2026): the same single-use set-password link,
+ *  worded as a reset. Sent only when the email belongs to an active admin. */
+async function sendResetEmail({ email, name, link }) {
+  try {
+    const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
+    const ses = new SESv2Client({ region: process.env.AWS_REGION || 'us-east-1' });
+    const first = name ? String(name).trim().split(/\s+/)[0] : '';
+    const hi = first && !/^brandscaling$/i.test(first) ? 'Hi ' + first + ',' : 'Hi,';
+    const text = `${hi}\n\nSomeone asked to reset the password for this Brandscaling Admin Portal account.\n\nSet a new password here (the link works once and lasts 7 days):\n${link}\n\nThen sign in at ${PORTAL()}/login with this email address.\n\nIf this was not you, ignore this email — your password stays as it is.\n\nBrandscaling`;
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#0B0B0B;max-width:560px">
+<p>${hi}</p><p>Someone asked to reset the password for this <b>Brandscaling Admin Portal</b> account.</p>
+<p><a href="${link}" style="display:inline-block;background:#42047D;color:#FFFFFF;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px">Set a new password</a></p>
+<p style="font-size:13px;color:#454545">The link works once and lasts 7 days. Then sign in at <a href="${PORTAL()}/login">${PORTAL().replace(/^https?:\/\//, '')}</a> with this email address. If this was not you, ignore this email — your password stays as it is.</p>
+<p>Brandscaling</p></div>`;
+    await ses.send(new SendEmailCommand({
+      FromEmailAddress: FROM(),
+      Destination: { ToAddresses: [email] },
+      Content: { Simple: { Subject: { Data: 'Reset your Brandscaling Admin Portal password' }, Body: { Text: { Data: text }, Html: { Data: html } } } },
+    }));
+    return { sent: true };
+  } catch (e) {
+    console.error('❌ [Admin] reset email not sent:', e.name, e.message);
+    return { sent: false, reason: e.name || 'error' };
+  }
+}
+
 /** Looks up a live invite: { admin } or null. */
 async function findInvite(token) {
   if (!token) return null;
@@ -70,4 +96,4 @@ async function setPassword(token, password) {
   return { ok: true, email: inv.email };
 }
 
-module.exports = { createInvite, sendInviteEmail, findInvite, setPassword, PORTAL };
+module.exports = { createInvite, sendInviteEmail, sendResetEmail, findInvite, setPassword, PORTAL };
