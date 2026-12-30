@@ -242,26 +242,44 @@ router.get('/:code', async (req, res) => {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(book.title)}</title>
 <style>
-  body{font-family:-apple-system,system-ui,sans-serif;background:#F8F4EF;color:#1a1a1a;margin:0}
-  .brand{display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-bottom:1px solid #E9E2D9}
-  .brand img{height:32px;width:auto}
-  .wrap{max-width:860px;margin:0 auto;padding:24px 16px 48px}
-  .kicker{color:#42047D;font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
-  h1{font-size:26px;margin:6px 0 2px}
-  .by{color:#777;margin:0 0 18px}
-  .player{position:relative;padding-top:56.25%;border-radius:16px;overflow:hidden;background:#000;box-shadow:0 10px 30px rgba(66,4,125,.15)}
+  /* The design Munawar approved from the local preview (30 Dec): BS-BRAND-001 colours
+     only, no gradients — solid Architect Indigo hero (BS-01 foundation), the logo on
+     Pure White, Pearl ground, the video in a floating card. */
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:#F8F4EF;color:#1a1a1a;margin:0}
+  .brand{display:flex;align-items:center;justify-content:center;padding:14px 16px;background:#fff;border-bottom:1px solid #E9E2D9}
+  .brand img{height:34px;width:auto}
+  @media (min-width:640px){.brand{justify-content:flex-start;padding-left:24px}}
+  .hero{background:#42047D;color:#fff;text-align:center;padding:44px 16px 120px}
+  .kicker{display:inline-block;color:#F8F4EF;opacity:.85;font-weight:700;font-size:12px;letter-spacing:.14em;
+          text-transform:uppercase;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:6px 14px}
+  h1{font-size:clamp(26px,5vw,36px);line-height:1.15;margin:18px auto 8px;max-width:680px;font-weight:800}
+  .by{color:rgba(255,255,255,.85);margin:0;font-size:17px}
+  .wrap{max-width:880px;margin:-88px auto 0;padding:0 16px 56px}
+  .player{position:relative;padding-top:56.25%;border-radius:18px;overflow:hidden;background:#000;
+          box-shadow:0 24px 60px rgba(27,2,52,.35)}
   .player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-  .cta{display:block;text-align:center;margin-top:22px;background:#42047D;color:#fff;text-decoration:none;
-       border-radius:12px;padding:16px;font-size:16px;font-weight:700}
-  .fine{color:#777;font-size:12px;text-align:center;margin-top:14px}
+  .next{background:#fff;border:1px solid #E9E2D9;border-radius:16px;margin-top:26px;padding:22px 20px;text-align:center}
+  .next h2{font-size:19px;margin:0 0 6px}
+  .next p{color:#555;font-size:14px;margin:0 0 16px;line-height:1.5}
+  .cta{display:block;text-align:center;background:#42047D;color:#fff;text-decoration:none;
+       border-radius:12px;padding:17px;font-size:16px;font-weight:700;transition:background .15s}
+  .cta:hover{background:#2E0358}
+  .fine{color:#8a8a8a;font-size:12px;text-align:center;margin-top:20px}
 </style></head><body>
 <div class="brand"><img src="https://www.brandscaling.co.uk/home/assets/logo-bs.png" alt="Brandscaling"></div>
-<div class="wrap">
-  <div class="kicker">Property Masters 27 Playbook</div>
+<div class="hero">
+  <span class="kicker">Property Masters 27 Playbook</span>
   <h1>${esc(book.title)}</h1>
-  <p class="by">with ${esc(book.author_name)}</p>
+  <p class="by">A masterclass with ${esc(book.author_name)}</p>
+</div>
+<div class="wrap">
   <div class="player"><iframe id="pm-player" src="${embed}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>
-  <a class="cta" href="${esc(buyHref)}">Get the full programme →</a>
+  <div class="next">
+    <h2>Ready to go further?</h2>
+    <p>Take the next step with ${esc(book.author_name)} and the Property Masters.</p>
+    <a class="cta" href="${esc(buyHref)}">Get the full programme →</a>
+  </div>
   <p class="fine">Brandscaling · Decision Intelligence &amp; Infinite Scaling Mastery</p>
 </div>
 <script src="https://player.vimeo.com/api/player.js"></script>
