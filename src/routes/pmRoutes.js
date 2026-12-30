@@ -50,6 +50,16 @@ function esc(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/* The app-wide helmet CSP is default-src 'self', which blocks the Vimeo player and this
+   page's own inline script (found live, 30 Dec). These two public pages carry their own
+   policy: Vimeo for the player, inline for the beacon, nothing else. */
+function pageCsp(res) {
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://player.vimeo.com; " +
+    "frame-src https://player.vimeo.com https://vimeo.com; style-src 'unsafe-inline'; " +
+    "img-src 'self' data: https:; connect-src 'self' https://player.vimeo.com; media-src https: blob:");
+}
+
 async function recordPurchase({ visitorId, email, orderId, amount, raw, bookHint }) {
   /* Fariza's open decision: first click or last click wins. The rule is a setting and
      every click is stored, so a different ruling can be re-applied over the raw data. */
@@ -166,6 +176,7 @@ router.post('/api/set-video', async (req, res) => {
 
 router.get('/:code/checkout-sim', async (req, res) => {
   const code = esc(req.params.code);
+  pageCsp(res);
   res.status(200).type('html').send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Test checkout</title>
@@ -221,6 +232,7 @@ router.get('/:code', async (req, res) => {
       : `/m/${encodeURIComponent(book.code)}/checkout-sim`;
     const embed = playerUrl(book.vimeo_ref);
 
+    pageCsp(res);
     res.status(200).type('html').send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(book.title)}</title>
