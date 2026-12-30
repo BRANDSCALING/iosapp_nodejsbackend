@@ -136,7 +136,8 @@ async function forgotPassword(req, res) {
         'SELECT id, email, name FROM admin_users WHERE LOWER(email) = $1 AND is_active = TRUE LIMIT 1',
         [email]);
       if (a.rows.length) {
-        const inv = await invites.createInvite(a.rows[0].id, 'forgot-password');
+        /* created_by is a uuid (the inviting admin); a self-service reset is its own */
+        const inv = await invites.createInvite(a.rows[0].id, a.rows[0].id);
         await invites.sendResetEmail({ email: a.rows[0].email, name: a.rows[0].name, link: inv.link });
         console.log(`🔑 [Admin] password reset link sent to ${a.rows[0].email}`);
       } else {
