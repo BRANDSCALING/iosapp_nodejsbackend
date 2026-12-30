@@ -116,4 +116,16 @@ router.get('/zoom/recordings/:id/items', adminAuth, zoomController.adminListItem
 router.post('/zoom/recording-items', adminAuth, zoomController.adminSaveItem);
 router.post('/zoom/sync-vimeo', adminAuth, zoomController.adminSyncVimeo);
 
+// ============================================
+// Property Masters: books, masterclass videos, QR links (30 Dec 2026, Fariza's ruling —
+// only the team controls the videos; the portal is where that control lives)
+// ============================================
+const adminPm = require('../controllers/adminPmController');
+router.get('/pm/books', adminAuth, adminPm.listBooks);
+router.post('/pm/books', adminAuth, adminPm.saveBook);
+router.delete('/pm/books/:code', adminAuth, adminPm.deleteBook);
+router.get('/pm/videos', adminAuth, adminPm.listVideos);
+router.post('/pm/upload-slot', adminAuth, adminPm.uploadSlot);
+router.post('/pm/upload-complete', adminAuth, adminPm.uploadComplete);
+
 module.exports = router;
