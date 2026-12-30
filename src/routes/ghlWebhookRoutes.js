@@ -218,4 +218,49 @@ router.post('/di', async (req, res) => {
   }
 });
 
+/**
+ * POST /pm-purchase — Property Masters book purchases (30 Dec 2026, Fariza's ruling).
+ * A GHL workflow (Order/Payment received on the Property Masters product) POSTs here.
+ * The checkout page must carry the visitor's pm_ref (set by the masterclass page's Buy
+ * link) into a contact custom field, so the purchase lands against the right book.
+ * Attribution happens in recordPurchase: the rule (first/last click) is a setting and
+ * every click is kept, because who-gets-the-commission is Fariza's open decision.
+ * Same key gating as /purchase; always 200 on a valid key so GHL does not retry-spam.
+ */
+router.post('/pm-purchase', async (req, res) => {
+  try {
+    const secret = process.env.GHL_WEBHOOK_SECRET;
+    if (!secret || (req.query.key !== secret && req.headers['x-webhook-key'] !== secret)) {
+      console.warn('⚠️ [GHL·PM] webhook rejected: bad or missing key');
+      return res.status(401).json({ success: false, error: 'unauthorized' });
+    }
+    const b = req.body || {};
+    /* pm_ref travels GHL as a contact custom field; GHL nests custom fields differently
+       per workflow version, so look in the usual places */
+    const dig = (o, k) => {
+      if (!o || typeof o !== 'object') return null;
+      if (o[k]) return String(o[k]);
+      for (const n of ['customData', 'custom_fields', 'customFields', 'contact', 'payload', 'data']) {
+        if (o[n] && typeof o[n] === 'object' && o[n][k]) return String(o[n][k]);
+      }
+      return null;
+    };
+    const ref = dig(b, 'pm_ref');
+    const { recordPurchase } = require('./pmRoutes');
+    const row = await recordPurchase({
+      visitorId: ref && /^[0-9a-f-]{36}$/i.test(ref) ? ref : null,
+      email: extractEmail(b),
+      orderId: dig(b, 'order_id') || dig(b, 'orderId') || null,
+      amount: dig(b, 'amount') || dig(b, 'total') || null,
+      raw: b,
+      bookHint: dig(b, 'pm_book'),
+    });
+    console.log(`💳 [GHL·PM] purchase attributed to "${row.book_code}" (${row.rule})`);
+    return res.status(200).json({ success: true, book: row.book_code });
+  } catch (e) {
+    console.error('❌ [GHL·PM] webhook failed:', e.message);
+    return res.status(200).json({ success: false, error: 'internal' });
+  }
+});
+
 module.exports = router;
