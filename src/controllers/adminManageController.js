@@ -115,10 +115,18 @@ async function setPassword(req, res) {
   try {
     const out = await invites.setPassword(req.body && req.body.token, req.body && req.body.password);
     if (!out.ok && out.code === 'expired') return bad(res, 410, 'This link has expired or was already used. Ask a super admin for a new one.');
-    if (!out.ok) return bad(res, 400, 'Use at least 10 characters, with a capital letter, a lower-case letter and a number.');
+    if (!out.ok) return bad(res, 400, 'Use at least 8 characters.');
     console.log(`🔑 [Admin] password set for ${out.email}`);
     await audit({ email: out.email }, 'admin_password_set', { type: 'admin', label: out.email });
-    res.json({ success: true, email: out.email });
+    /* sign them straight in (Munawar, 30 Dec): the same token login issues, so the
+       set-password page lands on the dashboard instead of the sign-in form */
+    const jwt = require('jsonwebtoken');
+    const token = jwt.sign(
+      { adminId: out.admin.id, email: out.admin.email, role: out.admin.role },
+      process.env.JWT_SECRET || 'brandscaling-admin-secret-key',
+      { expiresIn: '7d' });
+    query('UPDATE admin_users SET last_login_at = now() WHERE id = $1', [out.admin.id]).catch(() => {});
+    res.json({ success: true, email: out.email, token, admin: out.admin });
   } catch (e) {
     console.error('[Admin] set password failed:', e.message);
     bad(res, 500, 'Something went wrong. Try again.');

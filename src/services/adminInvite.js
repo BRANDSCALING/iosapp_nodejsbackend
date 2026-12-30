@@ -84,16 +84,18 @@ async function findInvite(token) {
   return r.rows[0] || null;
 }
 
-/** Sets the password and spends the link. */
+/** Sets the password and spends the link. The composition rules went on Munawar's
+ *  ruling (30 Dec 2026): just a floor of 8 characters, nothing else. */
 async function setPassword(token, password) {
   const inv = await findInvite(token);
   if (!inv) return { ok: false, code: 'expired' };
   const pw = String(password || '');
-  if (pw.length < 10 || !/[A-Z]/.test(pw) || !/[a-z]/.test(pw) || !/[0-9]/.test(pw)) return { ok: false, code: 'weak' };
+  if (pw.length < 8) return { ok: false, code: 'weak' };
   const h = await bcrypt.hash(pw, 10);
   await query('UPDATE admin_users SET password_hash = $2, password_set_at = now(), updated_at = now() WHERE id = $1', [inv.id, h]);
   await query('UPDATE admin_invite SET used_at = now() WHERE id = $1', [inv.invite_id]);
-  return { ok: true, email: inv.email };
+  /* the whole admin row, so the caller can sign them straight in */
+  return { ok: true, email: inv.email, admin: { id: inv.id, email: inv.email, name: inv.name, role: inv.role } };
 }
 
 module.exports = { createInvite, sendInviteEmail, sendResetEmail, findInvite, setPassword, PORTAL };
